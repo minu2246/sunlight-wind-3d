@@ -2,7 +2,7 @@ import { WALLS, add, scale, direction, rotate, windowPosition, windowBearing, re
 import { solarPosition, dailyIntervals } from './solar.mjs';
 import { normalizeBuildings, geojsonCenter, pickHomeBuilding, toLocal, wallAnchor } from './geodata.mjs';
 import { fitCamera, drawNeighborhood, pointInPolygon } from './neighborhood3d.mjs';
-import { createRealMap } from './map3d.mjs';
+import { facadeColor, createRealMap } from './map3d.mjs';
 
 const $ = id => document.getElementById(id);
 const room = { center: { x: 0, y: 0 }, width: 6, depth: 5, rotation: 0 };
@@ -356,12 +356,34 @@ function drawRoom3d() {
     path([{ x: -3000, y: -3000, z: -base }, { x: 3000, y: -3000, z: -base }, { x: 3000, y: 3000, z: -base }, { x: -3000, y: 3000, z: -base }]); ctx.fillStyle = '#9db0a4'; ctx.fill();
     const local = p => rotate({ x: p.x - room.center.x, y: p.y - room.center.y }, -room.rotation);
     const blocks = list.map(b => ({ b, pts: b.footprint.map(local) })).map(o => ({ ...o, d: o.pts.reduce((s, p) => s + Math.hypot(p.x - eye.x, p.y - eye.y), 0) / o.pts.length })).sort((a, b) => b.d - a.d);
-    ctx.strokeStyle = '#e2edec'; ctx.lineWidth = 1;
+    // 외벽: 건물별 고정 색 + 해 쪽 면은 밝게, 반대쪽은 어둡게. 가까운 건물(120m 이내)은 층마다 3m 간격으로 창을 그린다.
+    // ponytail: 실제 외관 사진·재질 자료가 아니라 그럴듯한 표현일 뿐이다.
+    const tint = (hex, k) => { const n = parseInt(hex.slice(1), 16); return `rgb(${[16, 8, 0].map(s => Math.min(255, Math.round(((n >> s) & 255) * k))).join(',')})`; };
+    const sunSide = sun.altitude > 0 ? { x: -light.x / Math.cos(el), y: -light.y / Math.cos(el) } : null;
+    ctx.lineWidth = 1;
     for (const { b, pts } of blocks) {
-      const top = (b.height ?? 3) - base;
-      ctx.fillStyle = b.color;
-      pts.forEach((p, i) => { const q = pts[(i + 1) % pts.length]; path([{ ...p, z: -base }, { ...q, z: -base }, { ...q, z: top }, { ...p, z: top }]); ctx.fill(); ctx.stroke(); });
-      path(pts.map(p => ({ ...p, z: top }))); ctx.fillStyle = '#d3ddcf'; ctx.fill(); ctx.stroke();
+      const top = (b.height ?? 3) - base, facade = b.height === null ? '#c9c3b6' : facadeColor(b.id);
+      const area = pts.reduce((sum, p, i) => { const q = pts[(i + 1) % pts.length]; return sum + p.x * q.y - q.x * p.y; }, 0);
+      const floors = b.height === null ? 0 : Math.min(50, Math.round(b.height / 2.8));
+      pts.forEach((p, i) => {
+        const q = pts[(i + 1) % pts.length], len = Math.hypot(q.x - p.x, q.y - p.y); if (len < .1) return;
+        const n = area > 0 ? { x: (q.y - p.y) / len, y: -(q.x - p.x) / len } : { x: -(q.y - p.y) / len, y: (q.x - p.x) / len };
+        const mid = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
+        if (n.x * (mid.x - eye.x) + n.y * (mid.y - eye.y) >= 0) return; // 뒷면
+        const k = sunSide ? .68 + .32 * Math.max(0, n.x * sunSide.x + n.y * sunSide.y) : .62;
+        path([{ ...p, z: -base }, { ...q, z: -base }, { ...q, z: top }, { ...p, z: top }]);
+        ctx.fillStyle = tint(facade, k); ctx.fill(); ctx.strokeStyle = tint(facade, k * .8); ctx.stroke();
+        const cols = Math.floor(len / 3);
+        if (!floors || !cols || Math.hypot(mid.x - eye.x, mid.y - eye.y) > 120) return;
+        ctx.beginPath();
+        for (let fl = 0; fl < floors; fl++) for (let c = 0; c < cols; c++) {
+          const t0 = ((c + .5) * len / cols - .7) / len, t1 = ((c + .5) * len / cols + .7) / len, z0 = fl * 2.8 + .9 - base, z1 = z0 + 1.3;
+          const at = t => ({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t });
+          path([{ ...at(t0), z: z0 }, { ...at(t1), z: z0 }, { ...at(t1), z: z1 }, { ...at(t0), z: z1 }], false);
+        }
+        ctx.fillStyle = tint('#56707d', .7 + k * .4); ctx.fill();
+      });
+      path(pts.map(p => ({ ...p, z: top }))); ctx.fillStyle = '#a9aba5'; ctx.fill(); ctx.strokeStyle = '#8f918b'; ctx.stroke();
     }
   }
   const surfaces = [

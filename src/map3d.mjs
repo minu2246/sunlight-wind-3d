@@ -8,13 +8,22 @@ export function toLongitudeLatitude(point, site) {
     site.latitude + point.y / R * 180 / Math.PI];
 }
 
+// 건물마다 고정된 외벽색(아이보리·베이지·회색 도장, 적벽돌, 석재). id로 정해 새로고침해도 같다.
+const FACADES = ['#e8e2d4', '#d9d0bf', '#c8ccce', '#e3dfd8', '#b5876d', '#a8735b', '#c6b9a2', '#d2c7b5', '#bfc4c0'];
+export function facadeColor(id) {
+  let hash = 0;
+  for (const char of String(id)) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  return FACADES[hash % FACADES.length];
+}
+
 export function mapBuildingData(buildings, site, homeId) {
   return { type: 'FeatureCollection', features: buildings.map(building => ({
     type: 'Feature', id: building.id,
     properties: {
       id: building.id, name: building.name, selected: building.id === homeId,
       heightUnknown: building.height === null,
-      displayHeight: building.height ?? 14
+      displayHeight: building.height ?? 14,
+      facade: facadeColor(building.id)
     },
     geometry: { type: 'Polygon', coordinates: [[...building.footprint, building.footprint[0]].map(point => toLongitudeLatitude(point, site))] }
   })) };
@@ -59,7 +68,7 @@ export async function createRealMap({ container, onSelect, onStatus }) {
   map.addSource('analysis-buildings', { type: 'geojson', promoteId: 'id', data: { type: 'FeatureCollection', features: [] } });
   map.addLayer({ id: 'analysis-buildings-3d', source: 'analysis-buildings', type: 'fill-extrusion', minzoom: 13,
     paint: {
-      'fill-extrusion-color': ['case', ['get', 'selected'], '#e4783d', ['get', 'heightUnknown'], '#b8b6a7', '#497f82'],
+      'fill-extrusion-color': ['case', ['get', 'selected'], '#e4783d', ['get', 'heightUnknown'], '#b8b6a7', ['get', 'facade']],
       'fill-extrusion-height': ['get', 'displayHeight'], 'fill-extrusion-opacity': .95
     } }, label);
   map.addSource('window-direction', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
