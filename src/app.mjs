@@ -267,6 +267,15 @@ function drawMap(list, bearing, position, sun) {
   }
   for (const b of list) { polygon(b.footprint, b.color); const center = xy(buildingCenter(b)); ctx.fillStyle='#fff'; ctx.font='bold 11px sans-serif'; ctx.textAlign='center'; ctx.fillText(b.height === null ? '?' : `${Math.round(b.height)}m`, center.x, center.y); }
   polygon(home ? home.footprint : rectangle(0,0,15,13), '#f8d9c2', '#e4783d'); // 내 건물: 3D 지도와 같은 주황 강조
+  // 건물명(없으면 건물번호). 건물 폭보다 긴 이름은 확대해야 보이고, 내 건물 이름은 항상 보인다.
+  ctx.font = 'bold 11px sans-serif'; ctx.textAlign = 'center'; ctx.lineWidth = 3; ctx.lineJoin = 'round';
+  for (const b of home ? [...list, home] : list) {
+    if (!b.label) continue;
+    const xs = b.footprint.map(point => point.x), c = xy(buildingCenter(b));
+    if (b !== home && ctx.measureText(b.label).width + 4 > (Math.max(...xs) - Math.min(...xs)) * unit) continue;
+    ctx.strokeStyle = b === home ? '#fff' : 'rgba(23,61,70,.75)'; ctx.fillStyle = b === home ? '#b95f25' : '#fff';
+    ctx.strokeText(b.label, c.x, c.y - 13); ctx.fillText(b.label, c.x, c.y - 13);
+  }
   polygon(rectangle(0,0,room.width,room.depth).map(p=>add(rotate(p,room.rotation),room.center)), '#173d46', '#fff');
   const p = xy(position), end = xy(add(position, scale(direction(bearing), 8)));
   ctx.strokeStyle='#ef873c';ctx.lineWidth=4;ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(end.x,end.y);ctx.stroke();

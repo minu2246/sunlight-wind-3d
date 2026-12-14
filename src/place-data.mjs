@@ -99,7 +99,7 @@ async function vworldBuildings(latitude, longitude, key, options) {
   const features = (response?.result?.featureCollection?.features || []).map(feature => {
     const p = feature.properties || {};
     return { ...feature, properties: { name: p.buld_nm || [p.rd_nm, p.buld_no].filter(Boolean).join(' ') || undefined,
-      'building:levels': p.gro_flo_co, pnu: String(p.bd_mgt_sn || '').slice(0, 19) || null } };
+      label: p.buld_nm || p.buld_no || undefined, 'building:levels': p.gro_flo_co, pnu: String(p.bd_mgt_sn || '').slice(0, 19) || null } };
   });
   // ponytail: 첫 페이지(1000동)만 받는다. 더 밀집한 지역에서 부족하면 page 반복 추가.
   const total = Number(response?.record?.total || features.length);

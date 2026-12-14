@@ -53,5 +53,6 @@ test('카카오 지번으로 PNU를 만들고 V-World 건물 중 같은 필지 �
   assert.equal(pick.provisional, false);
   assert.equal(pick.building.name, '구봉산북로280번길 23-7');
   assert.equal(pick.building.height, 4 * 2.8);
+  assert.equal(pick.building.label, '23-7'); // 지도 라벨: 건물명이 없으면 건물번호
   assert.equal(pickHomeBuilding(buildings).provisional, true);
 });
