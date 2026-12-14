@@ -100,6 +100,22 @@ $('buildingFile').addEventListener('change', async event => {
   } catch (error) { $('dataStatus').textContent = `불러오기 실패: ${error.message}`; }
 });
 $('homeBuilding').addEventListener('change', event => { homeId = event.target.value; render(); });
+$('heightForm').addEventListener('submit', event => {
+  event.preventDefault();
+  const selected = importedBuildings?.find(building => building.id === homeId);
+  if (!selected) return;
+  const height = Number($('buildingHeight').value);
+  if (!Number.isFinite(height) || height < 1 || height > 300) {
+    $('dataStatus').textContent = '건물 높이를 1~300m 사이로 입력하세요.';
+    return;
+  }
+  importedBuildings = importedBuildings.map(building =>
+    building.id === homeId ? { ...building, height, estimated: false, userEdited: true } : building);
+  const option = [...$('homeBuilding').options].find(item => item.value === homeId);
+  if (option) option.textContent = `${selected.name} · ${height.toFixed(1)}m (직접 수정)`;
+  $('dataStatus').textContent = `${selected.name} 높이를 ${height.toFixed(1)}m로 반영했습니다. 지도·창밖 화면·일조 판정이 갱신됩니다.`;
+  render();
+});
 
 const sceneView = { azimuth: -35, pitch: 58, zoom: 1, pan: { x: 0, y: 0 } };
 const scenePointers = new Map();
@@ -238,6 +254,10 @@ function labelBearing(degrees){const labels=['북','북동','동','남동','남'
 function render(){
   room.rotation=Number(settings.rotation);
   room.center = importedBuildings ? buildingCenter(importedBuildings.find(building => building.id === homeId)) : { x: 0, y: 0 };
+  const selectedBuilding = importedBuildings?.find(building => building.id === homeId);
+  $('buildingHeight').disabled = !selectedBuilding;
+  $('saveHeight').disabled = !selectedBuilding;
+  $('buildingHeight').value = selectedBuilding?.height ?? '';
   const floor=Number(settings.floor), wall=settings.wall, bearing=windowBearing(room,wall), position=windowPosition(room,wall), list=buildings();
   const minute=Number(settings.minute), instant=new Date(`${settings.date}T00:00:00+09:00`);instant.setTime(instant.getTime()+minute*60000);
   const sun=solarPosition(instant,site.latitude,site.longitude);
