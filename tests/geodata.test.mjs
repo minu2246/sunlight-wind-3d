@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { toLocal, normalizeBuildings, buildingHeight, geojsonCenter } from '../src/geodata.mjs';
+import { toLocal, normalizeBuildings, buildingHeight, geojsonCenter, buildingAtLocation } from '../src/geodata.mjs';
 
 const site = { latitude: 37.5665, longitude: 126.978 };
 const square = (lon, lat) => [[lon, lat], [lon + .0001, lat], [lon + .0001, lat + .0001], [lon, lat + .0001], [lon, lat]];
@@ -51,4 +51,13 @@ test('다른 지역의 GeoJSON 중심으로 건물을 정규화한다', () => {
   assert.ok(Math.abs(center.latitude - busan.latitude) < .001);
   assert.ok(Math.abs(center.longitude - busan.longitude) < .001);
   assert.equal(normalizeBuildings(data, center, { radius: 500 }).buildings.length, 1);
+});
+
+test('주소 점을 포함하는 건물만 자동 선택한다', () => {
+  const buildings = [
+    { id: 'other', footprint: [{x:10,y:10},{x:20,y:10},{x:20,y:20},{x:10,y:20}] },
+    { id: 'target', footprint: [{x:-2,y:-2},{x:2,y:-2},{x:2,y:2},{x:-2,y:2}] }
+  ];
+  assert.equal(buildingAtLocation(buildings)?.id, 'target');
+  assert.equal(buildingAtLocation(buildings, {x:5,y:5}), null);
 });
