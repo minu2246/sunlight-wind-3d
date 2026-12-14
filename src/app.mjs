@@ -316,8 +316,8 @@ function render(){
   const minute=Number(settings.minute), instant=new Date(`${settings.date}T00:00:00+09:00`);instant.setTime(instant.getTime()+minute*60000);
   const sun=solarPosition(instant,site.latitude,site.longitude);
   const win=windowSize();
-  const judgement=directSunAt({room,wall,sun,buildings:list,floor,sill:win.sill,windowHeight:win.height});
-  const day=dailyIntervals({date:settings.date,...site,evaluate:s=>directSunAt({room,wall,sun:s,buildings:list,floor,sill:win.sill,windowHeight:win.height})});
+  const judgement=directSunAt({room,wall,sun,buildings:list,floor,sill:win.sill,windowHeight:win.height,windowWidth:win.width});
+  const day=dailyIntervals({date:settings.date,...site,evaluate:s=>directSunAt({room,wall,sun:s,buildings:list,floor,sill:win.sill,windowHeight:win.height,windowWidth:win.width})});
   const intervals=day.intervals;
   $('rotationText').textContent=`${settings.rotation}°`;$('floorText').textContent=`${floor}층`;$('heightText').textContent=`${settings.height}m`;$('timeText').textContent=formatMinute(minute);$('cameraText').textContent=`${settings.camera}°`;$('viewBackText').textContent=`${Number(settings.viewBack).toFixed(1)}m`;
   $('bearing').textContent=labelBearing(bearing);$('viewBearing').textContent=labelBearing(bearing);

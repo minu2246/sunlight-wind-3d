@@ -47,12 +47,20 @@ export function firstBuildingHit(origin, bearing, buildings) {
   return nearest;
 }
 
-export function directSunAt({ room, wall, sun, buildings, floor = 1, floorHeight = 2.8, sill = 0.9, windowHeight = 1.2 }) {
+// ponytail: samples the window centre and both side edges only; add more points if narrow gaps between buildings matter.
+export function directSunAt({ room, wall, sun, buildings, floor = 1, floorHeight = 2.8, sill = 0.9, windowHeight = 1.2, windowWidth = 0 }) {
   if (sun.altitude <= 0) return { possible: false, reason: '태양이 지평선 아래' };
   const normal = direction(windowBearing(room, wall));
   if (dot(normal, direction(sun.azimuth)) <= 0) return { possible: false, reason: '창문 반대편의 태양' };
-  const origin = windowPosition(room, wall);
   const height = (floor - 1) * floorHeight + sill + windowHeight / 2;
+  const offsets = windowWidth > 0 ? [0, -windowWidth / 2, windowWidth / 2] : [0];
+  const results = offsets.map(offset => sunFrom(windowPosition(room, wall, offset), height, sun, buildings));
+  const lit = results.filter(result => result.possible === true).length;
+  if (lit && lit < results.length) return { ...results.find(result => result.possible === true), reason: `창문 일부 직사광 (${lit}/${results.length} 지점)` };
+  return results.find(result => result.possible === true) ?? results.find(result => result.possible === null) ?? results[0];
+}
+
+function sunFrom(origin, height, sun, buildings) {
   const candidates = [...buildings].map(building => firstBuildingHit(origin, sun.azimuth, [building])).filter(Boolean).sort((a, b) => a.distance - b.distance);
   let unknown = null;
   for (const hit of candidates) {
