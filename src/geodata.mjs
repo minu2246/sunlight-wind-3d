@@ -46,7 +46,7 @@ export function buildingHeight(properties = {}, floorHeight = 2.8) {
   const measured = positiveNumber(properties.height ?? properties['building:height']);
   if (measured !== null) return { height: measured, heightSource: 'height', estimated: false };
   const levels = positiveNumber(properties['building:levels'] ?? properties.levels);
-  if (levels !== null) return { height: levels * floorHeight, heightSource: 'levels', estimated: true };
+  if (levels !== null) return { height: Math.round(levels * (positiveNumber(properties.floor_height) ?? floorHeight) * 10) / 10, heightSource: 'levels', estimated: true };
   return { height: null, heightSource: 'unknown', estimated: false };
 }
 

@@ -86,25 +86,55 @@ export async function nearbyBuildings(lat, lon, options = {}) {
   return { geojson, status: data.remark ? 'partial' : 'ok', truncated: Boolean(data.remark), count: geojson.features.length, release: data.osm3s?.timestamp_osm_base, source: 'openstreetmap-overpass' };
 }
 
-// V-World 2D 데이터 API의 도로명주소 건물(LT_C_SPBD). 건물관리번호 앞 19자리가 필지 PNU다.
+// V-World 2D 데이터 API. 윤곽·높이는 GIS건물통합정보(LT_C_BLDGINFO, 건축물대장 높이·층수)를 쓰고,
+// 도로명주소 건물(LT_C_SPBD)에서 건물번호와 필지 PNU(건물관리번호 앞 19자리)를 겹치는 위치로 붙인다.
 async function vworldBuildings(latitude, longitude, key, options) {
   const domain = options.vworldDomain ?? process.env.VWORLD_DOMAIN;
   if (!domain) throw new Error('V-World 키를 등록할 때 입력한 서비스 URL을 서버의 VWORLD_DOMAIN에 설정하세요.');
   const dLat = 250 / 111_320, dLon = dLat / Math.cos(latitude * Math.PI / 180); // 500m 정사각형
-  const params = new URLSearchParams({ service: 'data', version: '2.0', request: 'GetFeature', data: 'LT_C_SPBD', key, domain,
-    format: 'json', crs: 'EPSG:4326', size: '1000', geometry: 'true', attribute: 'true',
-    geomFilter: `BOX(${longitude - dLon},${latitude - dLat},${longitude + dLon},${latitude + dLat})` });
-  const { response } = await provider(`https://api.vworld.kr/req/data?${params}`, `vworld:${latitude.toFixed(5)}:${longitude.toFixed(5)}`, options);
-  if (response?.status === 'ERROR') throw new Error(`V-World 오류 (${response.error?.code}): ${response.error?.text}`);
-  const features = (response?.result?.featureCollection?.features || []).map(feature => {
+  const layer = async data => {
+    const params = new URLSearchParams({ service: 'data', version: '2.0', request: 'GetFeature', data, key, domain,
+      format: 'json', crs: 'EPSG:4326', size: '1000', geometry: 'true', attribute: 'true',
+      geomFilter: `BOX(${longitude - dLon},${latitude - dLat},${longitude + dLon},${latitude + dLat})` });
+    const { response } = await provider(`https://api.vworld.kr/req/data?${params}`, `vworld:${data}:${latitude.toFixed(5)}:${longitude.toFixed(5)}`, options);
+    if (response?.status === 'ERROR') throw new Error(`V-World 오류 (${response.error?.code}): ${response.error?.text}`);
+    const features = response?.result?.featureCollection?.features || [];
+    return { features, truncated: Number(response?.record?.total || features.length) > features.length };
+  };
+  const [address, info] = await Promise.all([layer('LT_C_SPBD'), layer('LT_C_BLDGINFO').catch(() => null)]);
+  const spbd = address.features.map(feature => {
     const p = feature.properties || {};
     return { ...feature, properties: { name: p.buld_nm || [p.rd_nm, p.buld_no].filter(Boolean).join(' ') || undefined,
       label: p.buld_nm || p.buld_no || undefined, 'building:levels': p.gro_flo_co, pnu: String(p.bd_mgt_sn || '').slice(0, 19) || null } };
   });
   // ponytail: 첫 페이지(1000동)만 받는다. 더 밀집한 지역에서 부족하면 page 반복 추가.
-  const total = Number(response?.record?.total || features.length);
-  return { geojson: { type: 'FeatureCollection', features }, status: total > features.length ? 'partial' : 'ok',
-    truncated: total > features.length, count: features.length, source: 'vworld-lt_c_spbd' };
+  if (!info?.features.length) return { geojson: { type: 'FeatureCollection', features: spbd }, status: address.truncated ? 'partial' : 'ok',
+    truncated: address.truncated, count: spbd.length, source: 'vworld-lt_c_spbd' };
+  // 대장 높이가 없는 건물은 층수 × (이 동네에서 높이·층수가 모두 있는 건물의 층당 높이 중앙값)으로 추정한다.
+  const ratios = info.features.map(f => Number(f.properties?.height) / Number(f.properties?.grnd_flr)).filter(r => r > 2 && r < 8).sort((a, b) => a - b);
+  const floorHeight = ratios.length >= 5 ? ratios[ratios.length >> 1] : 3.3;
+  const features = info.features.map(feature => {
+    const p = feature.properties || {};
+    const outer = feature.geometry?.type === 'Polygon' ? feature.geometry.coordinates[0] : feature.geometry?.coordinates?.[0]?.[0] || [];
+    const center = outer.reduce((a, v) => [a[0] + v[0] / outer.length, a[1] + v[1] / outer.length], [0, 0]);
+    const match = spbd.find(s => polygonsOf(s.geometry).some(ringCoords => inside(center, ringCoords)))?.properties || {};
+    const named = [p.bld_nm, p.dong_nm].filter(Boolean).join(' ');
+    return { ...feature, properties: { name: named || match.name, label: named || match.label,
+      height: Number(p.height) > 0 ? Number(p.height) : undefined, 'building:levels': Number(p.grnd_flr) > 0 ? Number(p.grnd_flr) : match['building:levels'],
+      floor_height: floorHeight, pnu: match.pnu || null } };
+  });
+  return { geojson: { type: 'FeatureCollection', features }, status: info.truncated ? 'partial' : 'ok',
+    truncated: info.truncated, count: features.length, source: 'vworld-lt_c_bldginfo' };
+}
+
+const polygonsOf = geometry => geometry?.type === 'Polygon' ? [geometry.coordinates[0]] : (geometry?.coordinates || []).map(polygon => polygon[0]);
+function inside([x, y], polygon) {
+  let hit = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const [xi, yi] = polygon[i], [xj, yj] = polygon[j];
+    if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) hit = !hit;
+  }
+  return hit;
 }
 
 const ring = geometry => (geometry || []).map(point => [point.lon, point.lat]);
