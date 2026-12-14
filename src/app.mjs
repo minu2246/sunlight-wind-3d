@@ -3,7 +3,8 @@ import { solarPosition, dailyIntervals } from './solar.mjs';
 import { normalizeBuildings, estimateMissingHeights, geojsonCenter, pickHomeBuilding, toLocal, wallAnchor } from './geodata.mjs';
 import { fitCamera, drawNeighborhood, pointInPolygon } from './neighborhood3d.mjs';
 import { facadeColor, createRealMap } from './map3d.mjs';
-import { SEASONS, SECTOR_NAMES, windowWind, roomVentilation, windGrade, draftShare, windPeriod, prevailing } from './wind.mjs';
+import { SEASONS, SECTOR_NAMES, windowWind, roomVentilation, windGrade, draftShare, windPeriod, prevailing, windAtHeight } from './wind.mjs';
+import { flowSetup, particlePath, lengths, pointAt } from './windflow.mjs';
 
 const $ = id => document.getElementById(id);
 const room = { center: { x: 0, y: 0 }, width: 6, depth: 5, rotation: 0 };
@@ -436,7 +437,8 @@ function drawRoom3d() {
   });
   // 주풍이 창으로 들어오고(바람 받는 창) 나가는(반대쪽 창) 방향. 창 정면과 80° 넘게 비껴가면 그리지 않는다.
   const wind = currentWind();
-  if (wind.top) {
+  setupFlow(windows, list, floor);
+  if (wind.top && REDUCE_MOTION) {
     const from = direction(wind.top.k * 22.5 - room.rotation);
     const arrow = (a, b) => {
       const [p] = screen([a]), [q] = screen([b]); if (!p || !q) return;
@@ -463,8 +465,69 @@ function drawRoom3d() {
   }
   ctx.fillStyle = '#173d46'; ctx.font = 'bold 12px sans-serif'; ctx.textAlign = 'left';
   ctx.fillText(inside ? '방 안 시점 · 드래그: 둘러보기 · 휠: 앞뒤 이동 · 벽 클릭: 창문 추가 · 창문 드래그: 이동' : '위에서 보기 · 안쪽 벽 클릭: 창문 추가 · 창문 드래그: 이동 · 빈 곳 드래그: 회전 · 휠: 확대', 12, 20);
-  if (wind.top) { ctx.fillStyle = '#245f80'; ctx.fillText(`파란 화살표: ${wind.label} 주풍 ${SECTOR_NAMES[wind.top.k]}풍(${Math.round(wind.top.freq * 100)}%)이 창으로 들고 나는 방향 · 05에서 계절·시간대 선택`, 12, 38); }
+  if (wind.top) { ctx.fillStyle = '#245f80'; ctx.fillText(`${REDUCE_MOTION ? '파란 화살표' : '바람 줄기'}: ${wind.label} 주풍 ${SECTOR_NAMES[wind.top.k]}풍(${Math.round(wind.top.freq * 100)}%)이 창으로 들고 나는 방향 · 05에서 계절·시간대 선택`, 12, 38); }
 }
+// 바람 줄기 애니메이션: 3D 방 위에 겹친 캔버스(#room3dWind)에 입자를 그린다. 방 장면은 다시 그리지 않고 room3dCamera 투영만 쓴다.
+// 들어오는 양은 창마다 (cos × 창 높이 풍속 × 바람 그늘 계수 × 폭), 방 안 속도는 바깥 풍속의 40%(실내 감속, 경험적 값).
+const REDUCE_MOTION = matchMedia('(prefers-reduced-motion: reduce)').matches;
+let flow = null, flowKey = '', flowFrame = 0, flowLast = 0, flowVisible = true;
+function setupFlow(windows, list, floor) {
+  const wind = currentWind();
+  const key = JSON.stringify([windows, wind.top?.k, wind.top?.speed, floor, room.rotation, homeId, list.length]);
+  if (key === flowKey) return startFlow();
+  flowKey = key; flow = null;
+  if (!wind.top || REDUCE_MOTION) return startFlow();
+  const k = wind.top.k, from = direction(k * 22.5 - room.rotation);
+  const wins = windows.map(w => ({ ...w, center: roomLocal(w, 0) }));
+  const speeds = windows.map(w => {
+    const r = windowWind({ room, win: w, floor, season: wind.season, buildings: list });
+    return r.sectors[k].cos > 0 ? windAtHeight(wind.top.speed, r.height) * r.sectors[k].factor : 0;
+  });
+  const setup = flowSetup(wins, from, speeds);
+  if (!setup.inlets.length) return startFlow();
+  const weights = setup.inlets.map(x => x.cos * x.speed * wins[x.i].width), total = weights.reduce((a, b) => a + b, 0);
+  const half = { W: room.width / 2, D: room.depth / 2, H: ROOM_HEIGHT };
+  const spawn = (spread = false) => {
+    let r = Math.random() * total, j = 0;
+    while (j < weights.length - 1 && (r -= weights[j]) > 0) j++;
+    const inlet = setup.inlets[j], pts = particlePath(wins, inlet, setup.outlets, from, half), lens = lengths(pts);
+    return { pts, lens, len: lens.at(-1), s: spread ? Math.random() * lens.at(-1) : 0, v: Math.max(.15, inlet.speed * .4), phase: Math.random() * 6.3 };
+  };
+  flow = { particles: Array.from({ length: Math.min(220, Math.round(40 + total * 14)) }, () => spawn(true)), spawn };
+  startFlow();
+}
+function startFlow() {
+  if (!flow) { cancelAnimationFrame(flowFrame); flowFrame = 0; const el = $('room3dWind'); el.getContext('2d').clearRect(0, 0, el.width, el.height); return; }
+  if (!flowFrame && flowVisible && !document.hidden) { flowLast = 0; flowFrame = requestAnimationFrame(flowTick); }
+}
+function flowTick(now) {
+  flowFrame = 0;
+  const c = room3dCamera; if (!flow || !c || !flowVisible || document.hidden) return;
+  const el = $('room3dWind'), ratio = window.devicePixelRatio || 1;
+  if (el.width !== Math.round(c.width * ratio) || el.height !== Math.round(c.height * ratio)) { el.width = Math.round(c.width * ratio); el.height = Math.round(c.height * ratio); }
+  const ctx = el.getContext('2d'); ctx.setTransform(ratio, 0, 0, ratio, 0, 0); ctx.clearRect(0, 0, c.width, c.height);
+  const dt = flowLast ? Math.min(.05, (now - flowLast) / 1000) : 0, t = now / 1000; flowLast = now;
+  const project = p => {
+    const d = { x: p.x - c.eye.x, y: p.y - c.eye.y, z: p.z - c.eye.z }, z = d.x * c.f.x + d.y * c.f.y + d.z * c.f.z;
+    return z < .05 ? null : { x: c.width / 2 + (d.x * c.r.x + d.y * c.r.y) / z * c.focal, y: c.height / 2 - (d.x * c.u.x + d.y * c.u.y + d.z * c.u.z) / z * c.focal };
+  };
+  ctx.lineCap = 'round';
+  flow.particles.forEach((p, i) => {
+    const gust = 1 + .3 * Math.sin(t * .8 + p.phase) + .12 * Math.sin(t * 2.7 + p.phase * 3); // 돌풍처럼 세졌다 약해짐
+    p.s += p.v * gust * dt;
+    if (p.s >= p.len) { flow.particles[i] = flow.spawn(); return; }
+    const tail = .12 + p.v * gust * .35, pts = [];
+    for (let j = 0; j <= 6; j++) { const q = project(pointAt(p.pts, p.lens, p.s - tail * j / 6)); if (q) pts.push(q); }
+    if (pts.length < 2) return;
+    const alpha = Math.min(1, p.s / .4, (p.len - p.s) / .4) * .85;
+    for (const [w, color] of [[3.2, `rgba(47,127,168,${alpha * .35})`], [1.5, `rgba(232,246,255,${alpha})`]]) {
+      ctx.beginPath(); pts.forEach((q, j) => j ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)); ctx.lineWidth = w; ctx.strokeStyle = color; ctx.stroke();
+    }
+  });
+  flowFrame = requestAnimationFrame(flowTick);
+}
+new IntersectionObserver(entries => { flowVisible = entries[0].isIntersecting; startFlow(); }).observe($('room3d'));
+document.addEventListener('visibilitychange', startFlow);
 // 화면 점에서 쏜 시선이 처음 닿는 안쪽(실선) 벽과 그 위치. offset = 벽을 따라간 거리, z = 바닥에서 높이.
 const snap = v => Math.round(v * 20) / 20; // 5cm 단위
 function pick3d(event) {
