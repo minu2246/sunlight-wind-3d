@@ -1,9 +1,12 @@
 import { add, scale, direction, rotate, windowPosition, windowBearing, rectangle, directSunAt, firstBuildingHit, rad } from './geometry.mjs';
 import { solarPosition, dailyIntervals } from './solar.mjs';
+import { normalizeBuildings } from './geodata.mjs';
 
 const $ = id => document.getElementById(id);
 const room = { center: { x: 0, y: 0 }, width: 6, depth: 5, rotation: 0 };
 const site = { latitude: 37.5665, longitude: 126.978 };
+let importedBuildings = null;
+let homeId = null;
 const defaults = { wall: 'south', rotation: 0, floor: 3, height: 16, minute: 720, camera: 0, date: new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' }) };
 let settings;
 try { settings = { ...defaults, ...JSON.parse(localStorage.getItem('sunlight-demo') || '{}') }; } catch { settings = { ...defaults }; }
@@ -14,11 +17,46 @@ for (const id of fieldIds) {
 }
 $('reset').addEventListener('click', () => {
   settings = { ...defaults };
+  importedBuildings = null; homeId = null;
+  $('buildingFile').value = '';
+  $('homeBuilding').replaceChildren(new Option('파일을 먼저 불러오세요', ''));
+  $('homeBuilding').disabled = true;
+  $('dataStatus').textContent = '현재 가상 건물 3개 사용 중. 파일은 서버로 전송하거나 자동 저장하지 않습니다.';
   for (const id of fieldIds) $(id).value = settings[id];
   render();
 });
+$('buildingFile').addEventListener('change', async event => {
+  const file = event.target.files?.[0];
+  if (!file) return;
+  try {
+    if (file.size > 5_000_000) throw new Error('5MB 이하의 파일을 선택하세요.');
+    const result = normalizeBuildings(JSON.parse(await file.text()), site, { radius: 250 });
+    if (!result.buildings.length) throw new Error('서울시청 기준 250m 안에 읽을 수 있는 건물 도형이 없습니다. WGS84 좌표를 확인하세요.');
+    if (result.buildings.length > 250) throw new Error('현재 검증 화면은 건물 250개까지만 처리합니다. 범위를 줄인 파일을 선택하세요.');
+    importedBuildings = result.buildings;
+    const selector = $('homeBuilding'); selector.replaceChildren();
+    for (const building of importedBuildings) selector.add(new Option(`${building.name} · ${building.height === null ? '높이 미상' : `${building.height.toFixed(1)}m${building.estimated ? ' (층수 추정)' : ''}`}`, building.id));
+    selector.disabled = false;
+    homeId = importedBuildings.reduce((nearest, building) => {
+      const center = buildingCenter(building);
+      return Math.hypot(center.x, center.y) < Math.hypot(buildingCenter(nearest).x, buildingCenter(nearest).y) ? building : nearest;
+    }, importedBuildings[0]).id;
+    selector.value = homeId;
+    $('dataStatus').textContent = `${file.name}: 건물 ${importedBuildings.length}개 · 높이 미상 ${importedBuildings.filter(b => b.height === null).length}개 · 경고 ${result.warnings.length}개. 방은 선택 건물의 중심에 임시 배치됩니다.`;
+    render();
+  } catch (error) { $('dataStatus').textContent = `불러오기 실패: ${error.message}`; }
+});
+$('homeBuilding').addEventListener('change', event => { homeId = event.target.value; render(); });
+
+function buildingCenter(building) {
+  const count = building.footprint.length;
+  return building.footprint.reduce((point, vertex) => ({ x: point.x + vertex.x / count, y: point.y + vertex.y / count }), { x: 0, y: 0 });
+}
 
 function buildings() {
+  if (importedBuildings) return importedBuildings.filter(building => building.id !== homeId).map(building => ({
+    ...building, color: building.height === null ? '#b0a899' : building.estimated ? '#8b9da0' : '#517a82'
+  }));
   return [
     { id: 'front', name: '남쪽 앞 건물', height: Number(settings.height), footprint: rectangle(0, -18, 11, 8), color: '#517a82' },
     { id: 'east', name: '동쪽 건물', height: 22, footprint: rectangle(22, 1, 9, 12), color: '#8b9da0' },
@@ -34,25 +72,28 @@ function canvas(id) {
 }
 function drawMap(list, bearing, position, sun) {
   const { ctx, width, height } = canvas('map');
-  const unit = Math.min(width / 75, height / 75), xy = p => ({ x: width / 2 + p.x * unit, y: height / 2 - p.y * unit });
+  const home = importedBuildings?.find(building => building.id === homeId);
+  const all = home ? [...list, home] : list;
+  const extent = Math.max(37.5, ...all.flatMap(building => building.footprint.map(point => Math.max(Math.abs(point.x - room.center.x), Math.abs(point.y - room.center.y)) + 10)));
+  const unit = Math.min(width, height) / (2 * extent), xy = p => ({ x: width / 2 + (p.x - room.center.x) * unit, y: height / 2 - (p.y - room.center.y) * unit });
   ctx.fillStyle = '#eef0ea'; ctx.fillRect(0, 0, width, height);
   ctx.strokeStyle = '#d9e2db'; ctx.lineWidth = 1;
-  for (let m = -35; m <= 35; m += 10) {
-    let a = xy({ x: m, y: -40 }), b = xy({ x: m, y: 40 }); ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
-    a = xy({ x: -40, y: m }); b = xy({ x: 40, y: m }); ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+  for (let m = -Math.ceil(extent / 10) * 10; m <= Math.ceil(extent / 10) * 10; m += 10) {
+    let a = xy({ x: room.center.x + m, y: room.center.y - extent }), b = xy({ x: room.center.x + m, y: room.center.y + extent }); ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+    a = xy({ x: room.center.x - extent, y: room.center.y + m }); b = xy({ x: room.center.x + extent, y: room.center.y + m }); ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
   }
   function polygon(points, fill, stroke = '#fff') {
     ctx.beginPath(); points.forEach((p, i) => { const q = xy(p); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); });
     ctx.closePath(); ctx.fillStyle = fill; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = stroke; ctx.stroke();
   }
-  for (const b of list) { polygon(b.footprint, b.color); const center = xy({ x: b.footprint.reduce((v,p)=>v+p.x,0)/4, y: b.footprint.reduce((v,p)=>v+p.y,0)/4 }); ctx.fillStyle='#fff'; ctx.font='bold 11px sans-serif'; ctx.textAlign='center'; ctx.fillText(`${b.height}m`, center.x, center.y); }
-  polygon(rectangle(0,0,15,13), '#dae0d8', '#758e91');
-  polygon(rectangle(0,0,room.width,room.depth).map(p=>rotate(p,room.rotation)), '#173d46', '#fff');
+  for (const b of list) { polygon(b.footprint, b.color); const center = xy(buildingCenter(b)); ctx.fillStyle='#fff'; ctx.font='bold 11px sans-serif'; ctx.textAlign='center'; ctx.fillText(b.height === null ? '?' : `${Math.round(b.height)}m`, center.x, center.y); }
+  polygon(home ? home.footprint : rectangle(0,0,15,13), '#dae0d8', '#758e91');
+  polygon(rectangle(0,0,room.width,room.depth).map(p=>add(rotate(p,room.rotation),room.center)), '#173d46', '#fff');
   const p = xy(position), end = xy(add(position, scale(direction(bearing), 8)));
   ctx.strokeStyle='#ef873c';ctx.lineWidth=4;ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(end.x,end.y);ctx.stroke();
   ctx.fillStyle='#ef873c';ctx.beginPath();ctx.arc(p.x,p.y,5,0,Math.PI*2);ctx.fill();
   ctx.save();ctx.translate(end.x,end.y);ctx.rotate(rad(bearing));ctx.beginPath();ctx.moveTo(0,-7);ctx.lineTo(6,6);ctx.lineTo(-6,6);ctx.closePath();ctx.fill();ctx.restore();
-  if (sun.altitude > 0) { const s = xy(scale(direction(sun.azimuth), 31)); ctx.fillStyle='#e8aa43';ctx.beginPath();ctx.arc(s.x,s.y,8,0,Math.PI*2);ctx.fill(); }
+  if (sun.altitude > 0) { const s = xy(add(room.center,scale(direction(sun.azimuth),Math.min(31,extent*.8)))); ctx.fillStyle='#e8aa43';ctx.beginPath();ctx.arc(s.x,s.y,8,0,Math.PI*2);ctx.fill(); }
 }
 
 function drawView(list, bearing, position, floor, camera) {
@@ -64,7 +105,7 @@ function drawView(list, bearing, position, floor, camera) {
   const project=(p,z)=>{const d={x:p.x-position.x,y:p.y-position.y},forward=d.x*dir.x+d.y*dir.y,lateral=d.x*right.x+d.y*right.y;if(forward<.5)return null;return {x:width/2+lateral/forward*focal,y:horizon-(z-eye)/forward*focal,d:forward};};
   const sorted=[...list].sort((a,b)=>{const center=v=>v.footprint.reduce((s,p)=>s+Math.hypot(p.x-position.x,p.y-position.y),0)/v.footprint.length;return center(b)-center(a)});
   for(const b of sorted){
-    const pts=b.footprint.map(p=>({bottom:project(p,0),top:project(p,b.height)}));
+    const pts=b.footprint.map(p=>({bottom:project(p,0),top:project(p,b.height ?? 3)}));
     for(let i=0;i<pts.length;i++){
       const a=pts[i],next=pts[(i+1)%pts.length];if(!a.top||!next.top)continue;
       ctx.beginPath();ctx.moveTo(a.bottom.x,a.bottom.y);ctx.lineTo(next.bottom.x,next.bottom.y);ctx.lineTo(next.top.x,next.top.y);ctx.lineTo(a.top.x,a.top.y);ctx.closePath();ctx.fillStyle=b.color;ctx.fill();ctx.strokeStyle='#e2edec';ctx.lineWidth=1;ctx.stroke();
@@ -80,18 +121,21 @@ function formatMinute(minute){return `${String(Math.floor(minute/60)).padStart(2
 function labelBearing(degrees){const labels=['북','북동','동','남동','남','남서','서','북서'];return `${labels[Math.round(degrees/45)%8]}쪽 · ${Math.round(degrees)}°`;}
 function render(){
   room.rotation=Number(settings.rotation);
+  room.center = importedBuildings ? buildingCenter(importedBuildings.find(building => building.id === homeId)) : { x: 0, y: 0 };
   const floor=Number(settings.floor), wall=settings.wall, bearing=windowBearing(room,wall), position=windowPosition(room,wall), list=buildings();
   const minute=Number(settings.minute), instant=new Date(`${settings.date}T00:00:00+09:00`);instant.setTime(instant.getTime()+minute*60000);
   const sun=solarPosition(instant,site.latitude,site.longitude);
   const judgement=directSunAt({room,wall,sun,buildings:list,floor});
-  const intervals=dailyIntervals({date:settings.date,...site,evaluate:s=>directSunAt({room,wall,sun:s,buildings:list,floor})}).intervals;
+  const day=dailyIntervals({date:settings.date,...site,evaluate:s=>directSunAt({room,wall,sun:s,buildings:list,floor})});
+  const intervals=day.intervals;
   $('rotationText').textContent=`${settings.rotation}°`;$('floorText').textContent=`${floor}층`;$('heightText').textContent=`${settings.height}m`;$('timeText').textContent=formatMinute(minute);$('cameraText').textContent=`${settings.camera}°`;
   $('bearing').textContent=labelBearing(bearing);$('viewBearing').textContent=labelBearing(bearing);
   $('confirmation').textContent=`이 창문은 ${labelBearing(bearing)}을 향합니다. 지도에서 주황색 화살표 쪽을 확인하세요.`;
-  $('status').textContent=judgement.possible?'직사광 가능':'직사광 차단';$('status').className=`status ${judgement.possible?'yes':''}`;
+  $('status').textContent=judgement.possible === null ? '차폐 미확인' : judgement.possible ? '직사광 가능' : '직사광 차단';$('status').className=`status ${judgement.possible?'yes':''}`;
   $('resultText').textContent=`${formatMinute(minute)} · ${judgement.reason}`;
   $('solarText').textContent=`태양 고도 ${sun.altitude.toFixed(1)}° / 방위 ${sun.azimuth.toFixed(1)}°`;
-  $('intervalText').textContent=intervals.length?intervals.map(i=>`${formatMinute(i.start)}–${formatMinute(i.end)}`).join(' · '):'이 배치에서 예상 구간 없음';
+  const uncertain = day.samples.some(sample => sample.unknown);
+  $('intervalText').textContent=(intervals.length?intervals.map(i=>`${formatMinute(i.start)}–${formatMinute(i.end)}`).join(' · '):'이 배치에서 예상 구간 없음')+(uncertain?' · 높이 미상 건물 때문에 일부 시간은 판정 불가':'');
   drawMap(list,bearing,position,sun);drawView(list,bearing,position,floor,Number(settings.camera));
   try{localStorage.setItem('sunlight-demo',JSON.stringify(settings));}catch{}
 }

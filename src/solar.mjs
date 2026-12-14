@@ -41,8 +41,9 @@ export function dailyIntervals({ date, latitude, longitude, evaluate, stepMinute
   let activeStart = null;
   for (let minute = 0; minute <= 1440; minute += stepMinutes) {
     const sun = solarPosition(new Date(start + minute * 60000), latitude, longitude);
-    const active = minute < 1440 && evaluate(sun).possible;
-    samples.push({ minute, active, sun });
+    const verdict = minute < 1440 ? evaluate(sun) : { possible: false };
+    const active = verdict.possible === true;
+    samples.push({ minute, active, unknown: verdict.possible === null, sun });
     if (active && activeStart === null) activeStart = minute;
     if (!active && activeStart !== null) {
       intervals.push({ start: activeStart, end: minute });

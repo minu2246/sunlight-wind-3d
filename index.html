@@ -11,7 +11,13 @@
   <main>
     <section class="panel controls" aria-label="방과 창문 설정">
       <h2>01 · 배치 설정</h2>
-      <p class="hint">현재 장면은 주소 기반 실측 자료가 아닌 서울 좌표의 시험용 건물입니다.</p>
+      <p class="hint">기본 장면은 가상 건물입니다. 서울시청(세종대로 110) 부근 건물 GeoJSON을 직접 불러와 시험할 수 있습니다.</p>
+      <div class="data-import">
+        <strong>서울시청 주변 건물 도형</strong>
+        <label>WGS84 건물 GeoJSON 파일<input id="buildingFile" type="file" accept=".geojson,.json,application/geo+json,application/json" /></label>
+        <label>내 건물 선택<select id="homeBuilding" disabled><option>파일을 먼저 불러오세요</option></select></label>
+        <p id="dataStatus" class="hint" role="status">현재 가상 건물 3개 사용 중. 파일은 서버로 전송하거나 자동 저장하지 않습니다.</p>
+      </div>
       <div class="fields">
         <label>창문을 단 외벽<select id="wall"><option value="south">남쪽 벽</option><option value="east">동쪽 벽</option><option value="west">서쪽 벽</option><option value="north">북쪽 벽</option></select></label>
         <label>방 회전 <output id="rotationText">0°</output><input id="rotation" type="range" min="-180" max="180" step="5" value="0" /></label>
@@ -27,7 +33,7 @@
     </section>
     <section class="visuals">
       <div class="panel map-panel"><div class="section-heading"><div><span class="eyebrow">NORTH UP · METRES</span><h2>02 · 배치 지도</h2></div><span class="compass">↑ N</span></div><canvas id="map" aria-label="북쪽 고정 건물과 방 배치 지도"></canvas><p class="caption">주황색: 선택한 창문의 바깥 방향 · 진한 건물: 앞 건물</p></div>
-      <div class="panel view-panel"><div class="section-heading"><div><span class="eyebrow">WINDOW VIEW · SAME GEOMETRY</span><h2>03 · 창밖 3D 미리보기</h2></div><span id="viewBearing"></span></div><canvas id="view" aria-label="선택한 창문에서 바라본 단순 3D 건물"></canvas><p class="caption">건물 외곽선과 높이를 올린 단순 모델입니다. 실제 외관이나 정확한 창틀은 반영하지 않습니다.</p></div>
+      <div class="panel view-panel"><div class="section-heading"><div><span class="eyebrow">WINDOW VIEW · SAME GEOMETRY</span><h2>03 · 창밖 3D 미리보기</h2></div><span id="viewBearing"></span></div><canvas id="view" aria-label="선택한 창문에서 바라본 단순 3D 건물"></canvas><p class="caption">건물 외곽선과 높이를 올린 단순 모델입니다. 높이 미상 건물은 임시 3m 블록으로만 표시하고 일조 판정은 미확인으로 둡니다.</p></div>
     </section>
     <section class="panel result"><div><span class="eyebrow">CLEAR SKY · DIRECT SUN</span><h2>04 · 직사광 가능성</h2><p id="resultText"></p><p class="hint">창문 중심 광선 1개를 사용하는 기술 검증입니다. 개구부 전체 면적·차양·지형·구름은 아직 계산하지 않습니다.</p></div><div><strong id="status" class="status"></strong><p id="solarText"></p></div><div class="intervals"><h3>오늘의 예상 구간</h3><p id="intervalText"></p><small>5분 간격 표본 · 경계 정밀 탐색 전 · 실측 정확도 보장 아님</small></div></section>
   </main>

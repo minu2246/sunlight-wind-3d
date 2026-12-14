@@ -1,0 +1,57 @@
+// GeoJSON uses [longitude, latitude] in WGS84. The local plane uses metres,
+// east = +x and north = +y. Intended for a small neighbourhood (< 1 km).
+const R = 6378137;
+const toRadians = value => value * Math.PI / 180;
+
+export function toLocal([longitude, latitude], site) {
+  if (![longitude, latitude, site.longitude, site.latitude].every(Number.isFinite)
+      || Math.abs(longitude) > 180 || Math.abs(latitude) > 90) {
+    throw new Error('유효한 위도·경도 좌표가 필요합니다.');
+  }
+  return {
+    x: R * toRadians(longitude - site.longitude) * Math.cos(toRadians(site.latitude)),
+    y: R * toRadians(latitude - site.latitude)
+  };
+}
+
+function positiveNumber(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const normalized = typeof value === 'string' ? value.trim().replace(/\s*m$/i, '') : value;
+  const number = Number(normalized);
+  return Number.isFinite(number) && number > 0 ? number : null;
+}
+
+export function buildingHeight(properties = {}, floorHeight = 2.8) {
+  const measured = positiveNumber(properties.height ?? properties['building:height']);
+  if (measured !== null) return { height: measured, heightSource: 'height', estimated: false };
+  const levels = positiveNumber(properties['building:levels'] ?? properties.levels);
+  if (levels !== null) return { height: levels * floorHeight, heightSource: 'levels', estimated: true };
+  return { height: null, heightSource: 'unknown', estimated: false };
+}
+
+export function normalizeBuildings(geojson, site, { floorHeight = 2.8, radius = 500 } = {}) {
+  if (geojson?.type !== 'FeatureCollection' || !Array.isArray(geojson.features)) {
+    throw new Error('GeoJSON FeatureCollection이 필요합니다.');
+  }
+  const buildings = [], warnings = [];
+  for (const [index, feature] of geojson.features.entries()) {
+    const geometry = feature?.geometry;
+    if (!geometry || !['Polygon', 'MultiPolygon'].includes(geometry.type)) continue;
+    const parts = geometry.type === 'Polygon' ? [geometry.coordinates] : geometry.coordinates;
+    for (const [part, rings] of parts.entries()) {
+      try {
+        if (!Array.isArray(rings) || !Array.isArray(rings[0]) || rings[0].length < 4) throw new Error('외곽선 점이 부족합니다.');
+        const outline = rings[0].map(point => toLocal(point, site));
+        if (outline.length > 1 && Math.hypot(outline[0].x - outline.at(-1).x, outline[0].y - outline.at(-1).y) < .01) outline.pop();
+        if (outline.length < 3 || outline.every(point => Math.hypot(point.x, point.y) > radius)) continue;
+        const sourceId = String(feature.id ?? feature.properties?.id ?? `feature-${index}`);
+        const id = `${sourceId}:${index}:${part}`;
+        const properties = feature.properties || {};
+        buildings.push({ id, name: String(properties.name || `건물 ${index + 1}`), footprint: outline,
+          ...buildingHeight(properties, floorHeight), source: 'imported-geojson', sourceId, holesIgnored: rings.length > 1 });
+        if (rings.length > 1) warnings.push(`${id}: 내부 구멍 형상은 아직 반영되지 않았습니다.`);
+      } catch (error) { warnings.push(`${feature.id ?? index}: ${error.message}`); }
+    }
+  }
+  return { buildings, warnings };
+}

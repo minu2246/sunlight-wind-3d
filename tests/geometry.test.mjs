@@ -32,6 +32,13 @@ test('낮은 앞 건물이 통과되어도 뒤의 높은 건물은 검사한다'
   assert.equal(result.hit.building.id, 'high');
 });
 
+test('높이 없는 가림 건물은 직사광 가능으로 단정하지 않는다', () => {
+  const unknown = { id: 'unknown', name: '높이 미상 건물', footprint: rectangle(0, -12, 8, 4), height: null };
+  const result = directSunAt({ room, wall: 'south', sun: { azimuth: 180, altitude: 20 }, buildings: [unknown] });
+  assert.equal(result.possible, null);
+  assert.match(result.reason, /높이 미상/);
+});
+
 test('서울 동지 정오는 남쪽 낮은 태양, 아침은 동쪽 태양', () => {
   const noon = solarPosition(new Date('2026-12-22T03:30:00Z'), 37.5665, 126.978);
   const morning = solarPosition(new Date('2026-12-22T00:00:00Z'), 37.5665, 126.978);

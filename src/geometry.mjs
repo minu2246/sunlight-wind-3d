@@ -54,11 +54,14 @@ export function directSunAt({ room, wall, sun, buildings, floor = 1, floorHeight
   const origin = windowPosition(room, wall);
   const height = (floor - 1) * floorHeight + sill + windowHeight / 2;
   const candidates = [...buildings].map(building => firstBuildingHit(origin, sun.azimuth, [building])).filter(Boolean).sort((a, b) => a.distance - b.distance);
+  let unknown = null;
   for (const hit of candidates) {
+    if (hit.building.height === null || hit.building.height === undefined) { unknown ??= hit; continue; }
     if (hit.building.height >= height + hit.distance * Math.tan(rad(sun.altitude))) {
       return { possible: false, reason: `${hit.building.name} 차폐`, hit };
     }
   }
+  if (unknown) return { possible: null, reason: `${unknown.building.name} 높이 미상`, hit: unknown };
   return { possible: true, reason: '맑은 하늘 기준 직사광 가능', hit: candidates[0] || null };
 }
 
