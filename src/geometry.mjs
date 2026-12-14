@@ -1,0 +1,70 @@
+// World: east = +x, north = +y, metres. Bearing: north = 0°, east = 90°.
+export const WALLS = { north: 0, east: 90, south: 180, west: 270 };
+export const rad = degrees => degrees * Math.PI / 180;
+export const direction = degrees => ({ x: Math.sin(rad(degrees)), y: Math.cos(rad(degrees)) });
+export const dot = (a, b) => a.x * b.x + a.y * b.y;
+export const rotate = (point, degrees) => ({
+  x: point.x * Math.cos(rad(degrees)) + point.y * Math.sin(rad(degrees)),
+  y: -point.x * Math.sin(rad(degrees)) + point.y * Math.cos(rad(degrees))
+});
+export const add = (a, b) => ({ x: a.x + b.x, y: a.y + b.y });
+export const scale = (a, amount) => ({ x: a.x * amount, y: a.y * amount });
+
+export function windowPosition(room, wall, offset = 0) {
+  const halfX = room.width / 2, halfY = room.depth / 2;
+  const local = wall === 'north' ? { x: offset, y: halfY }
+    : wall === 'south' ? { x: offset, y: -halfY }
+    : wall === 'east' ? { x: halfX, y: offset } : { x: -halfX, y: offset };
+  return add(room.center, rotate(local, room.rotation));
+}
+
+export function windowBearing(room, wall) {
+  return (WALLS[wall] + room.rotation + 360) % 360;
+}
+
+function cross(a, b) { return a.x * b.y - a.y * b.x; }
+
+export function raySegmentDistance(origin, vector, a, b) {
+  const edge = { x: b.x - a.x, y: b.y - a.y };
+  const toA = { x: a.x - origin.x, y: a.y - origin.y };
+  const denominator = cross(vector, edge);
+  if (Math.abs(denominator) < 1e-10) return null;
+  const distance = cross(toA, edge) / denominator;
+  const position = cross(toA, vector) / denominator;
+  return distance > 1e-7 && position >= 0 && position <= 1 ? distance : null;
+}
+
+export function firstBuildingHit(origin, bearing, buildings) {
+  const vector = direction(bearing);
+  let nearest = null;
+  for (const building of buildings) {
+    const polygon = building.footprint;
+    for (let i = 0; i < polygon.length; i++) {
+      const distance = raySegmentDistance(origin, vector, polygon[i], polygon[(i + 1) % polygon.length]);
+      if (distance !== null && (!nearest || distance < nearest.distance)) nearest = { building, distance };
+    }
+  }
+  return nearest;
+}
+
+export function directSunAt({ room, wall, sun, buildings, floor = 1, floorHeight = 2.8, sill = 0.9, windowHeight = 1.2 }) {
+  if (sun.altitude <= 0) return { possible: false, reason: '태양이 지평선 아래' };
+  const normal = direction(windowBearing(room, wall));
+  if (dot(normal, direction(sun.azimuth)) <= 0) return { possible: false, reason: '창문 반대편의 태양' };
+  const origin = windowPosition(room, wall);
+  const height = (floor - 1) * floorHeight + sill + windowHeight / 2;
+  const candidates = [...buildings].map(building => firstBuildingHit(origin, sun.azimuth, [building])).filter(Boolean).sort((a, b) => a.distance - b.distance);
+  for (const hit of candidates) {
+    if (hit.building.height >= height + hit.distance * Math.tan(rad(sun.altitude))) {
+      return { possible: false, reason: `${hit.building.name} 차폐`, hit };
+    }
+  }
+  return { possible: true, reason: '맑은 하늘 기준 직사광 가능', hit: candidates[0] || null };
+}
+
+export function rectangle(cx, cy, width, depth) {
+  return [
+    { x: cx - width / 2, y: cy - depth / 2 }, { x: cx + width / 2, y: cy - depth / 2 },
+    { x: cx + width / 2, y: cy + depth / 2 }, { x: cx - width / 2, y: cy + depth / 2 }
+  ];
+}

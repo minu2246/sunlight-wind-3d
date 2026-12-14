@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>햇빛·바람 3D 검증실</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <header><div><span class="eyebrow">SUNLIGHT · WIND / PROTOTYPE 01</span><h1>창문이 바라보는 방향부터 확인하세요</h1><p>방을 돌리거나 창문을 옮기면 북쪽 고정 지도, 창밖 장면, 직사광 판정이 함께 바뀝니다.</p></div><span class="badge">가상 건물 데이터</span></header>
+  <main>
+    <section class="panel controls" aria-label="방과 창문 설정">
+      <h2>01 · 배치 설정</h2>
+      <p class="hint">현재 장면은 주소 기반 실측 자료가 아닌 서울 좌표의 시험용 건물입니다.</p>
+      <div class="fields">
+        <label>창문을 단 외벽<select id="wall"><option value="south">남쪽 벽</option><option value="east">동쪽 벽</option><option value="west">서쪽 벽</option><option value="north">북쪽 벽</option></select></label>
+        <label>방 회전 <output id="rotationText">0°</output><input id="rotation" type="range" min="-180" max="180" step="5" value="0" /></label>
+        <label>층수 <output id="floorText">3층</output><input id="floor" type="range" min="1" max="20" value="3" /></label>
+        <label>앞 건물 높이 <output id="heightText">16m</output><input id="height" type="range" min="0" max="50" value="16" /></label>
+        <label>날짜<input id="date" type="date" /></label>
+        <label>시각 <output id="timeText">12:00</output><input id="minute" type="range" min="0" max="1435" step="5" value="720" /></label>
+      </div>
+      <div class="direction-card"><span>현재 창문 바깥 방향</span><strong id="bearing">남쪽 · 180°</strong><p id="confirmation">지도에서 강조된 벽과 실제 집 방향을 비교하세요.</p></div>
+      <p class="hint">카메라 회전은 아래 창밖 화면만 바꿉니다. 방 회전 조절만 저장된 방위각을 바꿉니다.</p>
+      <label>창밖 카메라 좌우 <output id="cameraText">0°</output><input id="camera" type="range" min="-45" max="45" value="0" /></label>
+      <button id="reset" type="button">시험 배치 초기화</button>
+    </section>
+    <section class="visuals">
+      <div class="panel map-panel"><div class="section-heading"><div><span class="eyebrow">NORTH UP · METRES</span><h2>02 · 배치 지도</h2></div><span class="compass">↑ N</span></div><canvas id="map" aria-label="북쪽 고정 건물과 방 배치 지도"></canvas><p class="caption">주황색: 선택한 창문의 바깥 방향 · 진한 건물: 앞 건물</p></div>
+      <div class="panel view-panel"><div class="section-heading"><div><span class="eyebrow">WINDOW VIEW · SAME GEOMETRY</span><h2>03 · 창밖 3D 미리보기</h2></div><span id="viewBearing"></span></div><canvas id="view" aria-label="선택한 창문에서 바라본 단순 3D 건물"></canvas><p class="caption">건물 외곽선과 높이를 올린 단순 모델입니다. 실제 외관이나 정확한 창틀은 반영하지 않습니다.</p></div>
+    </section>
+    <section class="panel result"><div><span class="eyebrow">CLEAR SKY · DIRECT SUN</span><h2>04 · 직사광 가능성</h2><p id="resultText"></p><p class="hint">창문 중심 광선 1개를 사용하는 기술 검증입니다. 개구부 전체 면적·차양·지형·구름은 아직 계산하지 않습니다.</p></div><div><strong id="status" class="status"></strong><p id="solarText"></p></div><div class="intervals"><h3>오늘의 예상 구간</h3><p id="intervalText"></p><small>5분 간격 표본 · 경계 정밀 탐색 전 · 실측 정확도 보장 아님</small></div></section>
+  </main>
+  <footer>주소 검색·공공 건물 데이터·예보·환기 추천은 다음 개발 단계입니다. <a href="./docs/spec-v0.1.md">제품/기술 명세 v0.1</a></footer>
+  <script type="module" src="./src/app.mjs"></script>
+</body>
+</html>

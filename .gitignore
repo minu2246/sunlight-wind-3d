@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.venv/
+coverage/
+local/
+.env
+.env.*
+!.env.example
+*.local
+CLAUDE.md
+AGENTS.md
+HANDOFF.md
