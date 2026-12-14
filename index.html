@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="ko">
-<head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>햇빛과 바람 3D 미리보기</title><link rel="stylesheet" href="./style.css" /></head>
+<head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>햇빛과 바람 3D 미리보기</title><link rel="stylesheet" href="./style.css" /><link rel="stylesheet" href="https://unpkg.com/maplibre-gl@6.22.0/dist/maplibre-gl.css" /></head>
 <body>
   <header><div><span class="eyebrow">SUNLIGHT & WIND / PROTOTYPE 01</span><h1>창문에서 보이는 주변 건물을 확인하세요</h1><p>장소를 검색하고 창문의 방향과 층수를 바꾸며 햇빛 가능 시간을 살펴보세요.</p></div><span class="badge">초기 실험 버전</span></header>
   <main>
@@ -30,9 +30,11 @@
     </section>
     <section class="panel neighborhood-panel">
       <div class="section-heading"><div><span class="eyebrow">INTERACTIVE 3D · NEIGHBORHOOD</span><h2>02 · 지역 전체 3D</h2></div><button id="sceneReset" type="button">시점 초기화</button></div>
-      <p class="hint">드래그해서 회전하고 휠로 확대하세요. 건물을 클릭하면 내 건물로 선택합니다. 휴대폰에서는 한 손가락 회전, 두 손가락 확대를 사용하세요.</p>
+      <p class="hint">실제 도로·지명 지도 위에 3D 건물을 표시합니다. 건물을 클릭해 내 집을 선택하고 드래그·확대로 둘러보세요.</p>
+      <p id="realMapStatus" class="hint" role="status">실제 지도를 불러오는 중…</p>
+      <div id="realMap" class="real-map" aria-label="실제 지도 위의 3D 건물" hidden></div>
       <canvas id="neighborhood" aria-label="검색한 지역의 주변 건물 전체를 보여주는 회전 가능한 3D 모형"></canvas>
-      <p class="caption">실제 건물 윤곽 기반 모형 · 회색 건물은 높이 자료가 없어 표시용 14m로 그립니다. 이 임시 높이는 일조 계산에 사용하지 않습니다. 도로와 지형은 실제 데이터가 아닙니다.</p>
+      <p class="caption">OpenFreeMap/OpenStreetMap 지도. 검색 후 3D 건물은 일조 계산에 쓰는 윤곽과 동일합니다. 회색 건물은 높이 자료가 없어 표시용 14m로 보이며, 이 높이는 일조 계산에 사용하지 않습니다. 건물 사진과 정밀 지형은 제공하지 않습니다.</p>
     </section>
     <section class="visuals">
       <div class="panel map-panel"><div class="section-heading"><div><span class="eyebrow">NORTH UP · METRES</span><h2>02 · 건물 위치 확인</h2></div><span class="compass">↑ N</span></div><canvas id="map" aria-label="주변 건물과 방 위치 지도"></canvas><p class="caption">주황색: 창문 방향 · 진한색: 방 · 연한색: 선택한 집 건물</p></div>

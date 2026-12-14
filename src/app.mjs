@@ -2,6 +2,7 @@ import { add, scale, direction, rotate, windowPosition, windowBearing, rectangle
 import { solarPosition, dailyIntervals } from './solar.mjs';
 import { normalizeBuildings } from './geodata.mjs';
 import { fitCamera, drawNeighborhood, pointInPolygon } from './neighborhood3d.mjs';
+import { createRealMap } from './map3d.mjs';
 
 const $ = id => document.getElementById(id);
 const room = { center: { x: 0, y: 0 }, width: 6, depth: 5, rotation: 0 };
@@ -10,6 +11,7 @@ let importedBuildings = null;
 let homeId = null;
 let searchResults = [];
 let requestVersion = 0;
+let realMap = null;
 async function json(url) {
   const response = await fetch(url);
   const data = await response.json();
@@ -68,6 +70,7 @@ for (const id of fieldIds) {
 $('reset').addEventListener('click', () => {
   settings = { ...defaults };
   importedBuildings = null; homeId = null;
+  site.latitude = 37.5665; site.longitude = 126.978;
   $('buildingFile').value = '';
   $('homeBuilding').replaceChildren(new Option('파일을 먼저 불러오세요', ''));
   $('homeBuilding').disabled = true;
@@ -157,6 +160,7 @@ sceneCanvas.addEventListener('wheel', event => {
 }, { passive: false });
 $('sceneReset').addEventListener('click', () => {
   Object.assign(sceneView, { azimuth: -35, pitch: 58, zoom: 1, pan: { x: 0, y: 0 } });
+  realMap?.reset();
   renderScene();
 });
 
@@ -248,7 +252,29 @@ function render(){
   $('solarText').textContent=`태양 고도 ${sun.altitude.toFixed(1)}° / 방위 ${sun.azimuth.toFixed(1)}°`;
   const uncertain = day.samples.some(sample => sample.unknown);
   $('intervalText').textContent=(intervals.length?intervals.map(i=>`${formatMinute(i.start)}–${formatMinute(i.end)}`).join(' · '):'이 배치에서 예상 구간 없음')+(uncertain?' · 높이 미상 건물 때문에 일부 시간은 판정 불가':'');
-  renderScene();drawMap(list,bearing,position,sun);drawView(list,bearing,position,floor,Number(settings.camera));
+  renderScene();
+  realMap?.sync({ buildings: importedBuildings, site, homeId, room, wall });
+  drawMap(list,bearing,position,sun);drawView(list,bearing,position,floor,Number(settings.camera));
   try{localStorage.setItem('sunlight-demo',JSON.stringify(settings));}catch{}
 }
 window.addEventListener('resize',render);render();
+async function initializeRealMap() {
+  const element = $('realMap'), status = $('realMapStatus');
+  element.hidden = false;
+  try {
+    realMap = await createRealMap({
+      container: element,
+      onSelect(id) { if (importedBuildings?.some(building => building.id === id)) {
+        homeId = id; $('homeBuilding').value = id; render();
+      } },
+      onStatus(message) { status.textContent = message; }
+    });
+    $('neighborhood').closest('.neighborhood-panel').classList.add('real-map-ready');
+    realMap.resize();
+    realMap.sync({ buildings: importedBuildings, site, homeId, room, wall: settings.wall });
+  } catch (error) {
+    element.hidden = true;
+    status.textContent = `실제 지도 로딩 실패: ${error.message} · 기존 3D 모형을 표시합니다.`;
+  }
+}
+initializeRealMap();

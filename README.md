@@ -57,3 +57,11 @@ npm run dev
 ### 3D 화면이 비어 보이는 경우 (2026-12-14 수정)
 
 초기 3D 화면의 모듈 파일 `neighborhood3d.mjs`가 로컬 서버의 경로 제한에서 숫자 `3` 때문에 404로 거부되는 오류를 수정했습니다. 서버를 재시작하고 브라우저를 새로고침하세요. 개발자 도구 네트워크 탭에서 `/src/neighborhood3d.mjs`는 이제 200이어야 합니다.
+
+## 실제 지도 위 3D 건물
+
+상단 **지역 전체 3D**는 MapLibre GL JS와 OpenFreeMap의 실제 도로·지명 벡터 지도를 사용합니다. 초기 서울시청 화면에는 OpenStreetMap 건물 레이어를 3D로 보여줍니다. 주소 검색 후에는 일조 계산에 쓰는 AltimeterCloud 건물 윤곽을 동일한 좌표로 지도에 올리고, 클릭한 건물을 내 집으로 선택합니다. 주황색 선은 방 설정에 따른 창문 바깥 방향입니다. 지도 리소스가 막히면 기존 자체 3D 모형으로 돌아갑니다.
+
+지도에는 인터넷 연결과 WebGL 지원이 필요합니다. MapLibre 모듈과 CSS는 공식 예시와 같은 `unpkg.com`의 6.22.0 버전을 브라우저에서 불러오고, 벡터 지도는 `tiles.openfreemap.org`에서 가져옵니다. 지도 제공자의 데이터 요청은 브라우저에서 직접 이루어지며, 브라우저의 일반 HTTP 캐시는 프로젝트 폴더 삭제와 별개입니다. 프로젝트 전용 다운로드·모델·캐시는 계속 프로젝트 폴더 안에서 관리합니다. 3D 건물은 실제 사진이나 정밀 도시 모델이 아니며 높이 자료가 없으면 표시용 높이를 씁니다. 일조 계산에는 이 임시 높이를 넣지 않습니다.
+
+지도 출처: https://openfreemap.org/quick_start/ · https://openfreemap.org/tos/ · https://maplibre.org/maplibre-gl-js/docs/examples/display-buildings-in-3d/
