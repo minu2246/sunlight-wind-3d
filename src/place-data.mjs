@@ -20,7 +20,7 @@ async function provider(path, key, { fetcher = fetch, ttl = 86_400_000 } = {}) {
   return value;
 }
 
-export async function searchPlaces(query, options) {
+export async function searchPlaces(query, options = {}) {
   const q = String(query || '').trim();
   if (q.length < 2 || q.length > 120) throw new Error('장소나 주소를 2~120자로 입력하세요.');
   const coordinates = q.match(/^([+-]?\d{1,2}(?:\.\d+)?)\s*[,，]\s*([+-]?\d{1,3}(?:\.\d+)?)$/);
@@ -28,6 +28,22 @@ export async function searchPlaces(query, options) {
     const lat = Number(coordinates[1]), lon = Number(coordinates[2]);
     if (Math.abs(lat) > 90 || Math.abs(lon) > 180) throw new Error('위도·경도 범위를 확인하세요.');
     return { source: 'coordinates', places: [{ name: `좌표 ${lat}, ${lon}`, detail: '직접 입력', lat, lon, type: 'coordinates' }] };
+  }
+  const kakaoKey = options.kakaoKey ?? process.env.KAKAO_REST_API_KEY;
+  const looksLikeParcel = /[가-힣]+(?:동|읍|면|리)\s*\d+(?:-\d+)?/.test(q);
+  if (looksLikeParcel && !kakaoKey) throw new Error('지번 주소 검색에는 카카오 REST API 키가 필요합니다. 서버에 KAKAO_REST_API_KEY를 설정하세요.');
+  if (kakaoKey) {
+    const fetcher = options.fetcher ?? fetch;
+    const response = await fetcher(`https://dapi.kakao.com/v2/local/search/address.json?query=${encodeURIComponent(q)}`, {
+      headers: { Authorization: `KakaoAK ${kakaoKey}` }, signal: AbortSignal.timeout(15000)
+    });
+    if (!response.ok) throw new Error(`카카오 주소 검색 오류 (${response.status})`);
+    const data = await response.json();
+    if (data.documents?.length) return { source: 'kakao-address', places: data.documents.map(doc => ({
+      name: doc.address_name, detail: doc.road_address?.building_name || '주소 검색 결과',
+      lat: Number(doc.y), lon: Number(doc.x), type: 'address'
+    })).filter(place => Number.isFinite(place.lat) && Number.isFinite(place.lon)) };
+    if (looksLikeParcel) throw new Error('일치하는 지번 주소가 없습니다. 시·구를 포함한 전체 주소로 다시 검색하세요.');
   }
   const data = await provider(`/places/?q=${encodeURIComponent(q)}&limit=5`, `places:${q.toLowerCase()}`, options);
   return { source: data.source, places: (data.places || []).filter(p => Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lon))).map(p => ({
