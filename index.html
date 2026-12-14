@@ -1,43 +1,39 @@
 <!doctype html>
 <html lang="ko">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>햇빛·바람 3D 검증실</title>
-  <link rel="stylesheet" href="./style.css" />
-</head>
+<head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>햇빛과 바람 3D 미리보기</title><link rel="stylesheet" href="./style.css" /></head>
 <body>
-  <header><div><span class="eyebrow">SUNLIGHT · WIND / PROTOTYPE 01</span><h1>창문이 바라보는 방향부터 확인하세요</h1><p>방을 돌리거나 창문을 옮기면 북쪽 고정 지도, 창밖 장면, 직사광 판정이 함께 바뀝니다.</p></div><span class="badge">가상 건물 데이터</span></header>
+  <header><div><span class="eyebrow">SUNLIGHT & WIND / PROTOTYPE 01</span><h1>창문에서 보이는 주변 건물을 확인하세요</h1><p>장소를 검색하고 창문의 방향과 층수를 바꾸며 햇빛 가능 시간을 살펴보세요.</p></div><span class="badge">초기 실험 버전</span></header>
   <main>
-    <section class="panel controls" aria-label="방과 창문 설정">
-      <h2>01 · 배치 설정</h2>
-      <p class="hint">기본 장면은 가상 건물입니다. 서울시청(세종대로 110) 부근 건물 GeoJSON을 직접 불러와 시험할 수 있습니다.</p>
+    <section class="panel controls" aria-label="집과 창문 설정">
+      <h2>01 · 위치와 창문 설정</h2>
+      <p class="hint">공개 장소인 서울시청 주변으로 먼저 시험해 보세요. 실제 집 주소는 외부 장소 검색 서비스로 전송됩니다.</p>
       <div class="data-import">
-        <strong>서울시청 주변 건물 도형</strong>
-        <label>WGS84 건물 GeoJSON 파일<input id="buildingFile" type="file" accept=".geojson,.json,application/geo+json,application/json" /></label>
-        <label>내 건물 선택<select id="homeBuilding" disabled><option>파일을 먼저 불러오세요</option></select></label>
-        <p id="dataStatus" class="hint" role="status">현재 가상 건물 3개 사용 중. 파일은 서버로 전송하거나 자동 저장하지 않습니다.</p>
+        <strong>주소 또는 장소 검색</strong>
+        <form id="placeForm" class="search-row"><label class="sr-only" for="placeQuery">주소 또는 장소</label><input id="placeQuery" type="search" placeholder="예: 서울시청" value="서울시청" maxlength="120" required /><button type="submit">주변 건물 보기</button></form>
+        <label>검색 결과<select id="placeResults" disabled><option value="">검색 후 장소를 선택하세요</option></select></label>
+        <label>내 건물 선택<select id="homeBuilding" disabled><option value="">건물을 먼저 불러오세요</option></select></label>
+        <p id="dataStatus" class="hint" role="status">현재는 예시 건물 3개를 표시합니다. 장소를 검색하면 주변 실제 건물 윤곽선으로 바뀝니다.</p>
+        <details><summary>개발용 GeoJSON 직접 불러오기</summary><label>WGS84 건물 GeoJSON<input id="buildingFile" type="file" accept=".geojson,.json,application/geo+json,application/json" /></label></details>
       </div>
       <div class="fields">
-        <label>창문을 단 외벽<select id="wall"><option value="south">남쪽 벽</option><option value="east">동쪽 벽</option><option value="west">서쪽 벽</option><option value="north">북쪽 벽</option></select></label>
+        <label>창문을 놓을 벽<select id="wall"><option value="south">남쪽 벽</option><option value="east">동쪽 벽</option><option value="west">서쪽 벽</option><option value="north">북쪽 벽</option></select></label>
         <label>방 회전 <output id="rotationText">0°</output><input id="rotation" type="range" min="-180" max="180" step="5" value="0" /></label>
         <label>층수 <output id="floorText">3층</output><input id="floor" type="range" min="1" max="20" value="3" /></label>
         <label>앞 건물 높이 <output id="heightText">16m</output><input id="height" type="range" min="0" max="50" value="16" /></label>
         <label>날짜<input id="date" type="date" /></label>
-        <label>시각 <output id="timeText">12:00</output><input id="minute" type="range" min="0" max="1435" step="5" value="720" /></label>
+        <label>시간 <output id="timeText">12:00</output><input id="minute" type="range" min="0" max="1435" step="5" value="720" /></label>
       </div>
-      <div class="direction-card"><span>현재 창문 바깥 방향</span><strong id="bearing">남쪽 · 180°</strong><p id="confirmation">지도에서 강조된 벽과 실제 집 방향을 비교하세요.</p></div>
-      <p class="hint">카메라 회전은 아래 창밖 화면만 바꿉니다. 방 회전 조절만 저장된 방위각을 바꿉니다.</p>
-      <label>창밖 카메라 좌우 <output id="cameraText">0°</output><input id="camera" type="range" min="-45" max="45" value="0" /></label>
-      <button id="reset" type="button">시험 배치 초기화</button>
+      <div class="direction-card"><span>현재 창문 바깥 방향</span><strong id="bearing">남쪽 약 180°</strong><p id="confirmation">지도에서 선택한 건물과 주황색 화살표 방향을 확인하세요.</p></div>
+      <p class="hint">방 회전은 실제 계산 방향을 바꿉니다. 카메라는 화면 시점만 바꿉니다.</p>
+      <label>창문 카메라 좌우 <output id="cameraText">0°</output><input id="camera" type="range" min="-45" max="45" value="0" /></label>
+      <button id="reset" type="button">설정 초기화</button>
     </section>
     <section class="visuals">
-      <div class="panel map-panel"><div class="section-heading"><div><span class="eyebrow">NORTH UP · METRES</span><h2>02 · 배치 지도</h2></div><span class="compass">↑ N</span></div><canvas id="map" aria-label="북쪽 고정 건물과 방 배치 지도"></canvas><p class="caption">주황색: 선택한 창문의 바깥 방향 · 진한 건물: 앞 건물</p></div>
-      <div class="panel view-panel"><div class="section-heading"><div><span class="eyebrow">WINDOW VIEW · SAME GEOMETRY</span><h2>03 · 창밖 3D 미리보기</h2></div><span id="viewBearing"></span></div><canvas id="view" aria-label="선택한 창문에서 바라본 단순 3D 건물"></canvas><p class="caption">건물 외곽선과 높이를 올린 단순 모델입니다. 높이 미상 건물은 임시 3m 블록으로만 표시하고 일조 판정은 미확인으로 둡니다.</p></div>
+      <div class="panel map-panel"><div class="section-heading"><div><span class="eyebrow">NORTH UP · METRES</span><h2>02 · 건물 위치 확인</h2></div><span class="compass">↑ N</span></div><canvas id="map" aria-label="주변 건물과 방 위치 지도"></canvas><p class="caption">주황색: 창문 방향 · 진한색: 방 · 연한색: 선택한 집 건물</p></div>
+      <div class="panel view-panel"><div class="section-heading"><div><span class="eyebrow">WINDOW VIEW · SAME GEOMETRY</span><h2>03 · 창문 밖 미리보기</h2></div><span id="viewBearing"></span></div><canvas id="view" aria-label="선택한 창문에서 보이는 단순 건물 모형"></canvas><p class="caption">건물 윤곽을 단순 입체로 그립니다. 높이가 없는 건물은 임시 3m로 그리며 일조 계산은 불확실하게 표시합니다.</p></div>
     </section>
-    <section class="panel result"><div><span class="eyebrow">CLEAR SKY · DIRECT SUN</span><h2>04 · 직사광 가능성</h2><p id="resultText"></p><p class="hint">창문 중심 광선 1개를 사용하는 기술 검증입니다. 개구부 전체 면적·차양·지형·구름은 아직 계산하지 않습니다.</p></div><div><strong id="status" class="status"></strong><p id="solarText"></p></div><div class="intervals"><h3>오늘의 예상 구간</h3><p id="intervalText"></p><small>5분 간격 표본 · 경계 정밀 탐색 전 · 실측 정확도 보장 아님</small></div></section>
+    <section class="panel result"><div><span class="eyebrow">CLEAR SKY · DIRECT SUN</span><h2>04 · 직사광 가능성</h2><p id="resultText"></p><p class="hint">창문 중심 한 점으로 계산하는 초기 모델입니다. 구름, 창문 전체 면적, 실제 실내 구조는 반영하지 않습니다.</p></div><div><strong id="status" class="status"></strong><p id="solarText"></p></div><div class="intervals"><h3>하루 중 가능 시간</h3><p id="intervalText"></p><small>5분 간격 단순 모형 결과 · 현장 측정값이 아닙니다</small></div></section>
   </main>
-  <footer>주소 검색·공공 건물 데이터·예보·환기 추천은 다음 개발 단계입니다. <a href="./docs/spec-v0.1.md">제품/기술 명세 v0.1</a></footer>
+  <footer>건물 자료: <a href="https://www.altimetercloud.com/api/docs/buildings/">AltimeterCloud</a>, © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, <a href="https://overturemaps.org/">Overture Maps Foundation</a> (ODbL). 장소 검색: OpenStreetMap 또는 GeoNames. <a href="./docs/spec-v0.1.md">제품 명세</a></footer>
   <script type="module" src="./src/app.mjs"></script>
-</body>
-</html>
+</body></html>

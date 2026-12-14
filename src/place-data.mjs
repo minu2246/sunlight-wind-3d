@@ -1,0 +1,39 @@
+const base = 'https://www.altimetercloud.com/api';
+const cache = new Map();
+const LIMIT = 5_000_000;
+
+async function provider(path, key, { fetcher = fetch, ttl = 86_400_000 } = {}) {
+  const entry = cache.get(key);
+  if (entry && Date.now() < entry.expires) return entry.value;
+  const response = await fetcher(`${base}${path}`, {
+    headers: { 'User-Agent': 'sunlight-wind-3d/0.1 (https://github.com/minu2246/sunlight-wind-3d)', Accept: 'application/json' },
+    signal: AbortSignal.timeout(15000)
+  });
+  if (!response.ok) throw new Error(response.status === 429 ? '데이터 제공처의 요청 한도에 도달했습니다. 잠시 뒤 다시 시도하세요.' : `데이터 제공처 응답 오류 (${response.status})`);
+  const contentLength = Number(response.headers.get('content-length') || 0);
+  if (contentLength > LIMIT) throw new Error('주변 건물 데이터가 너무 큽니다.');
+  const body = await response.text();
+  if (body.length > LIMIT) throw new Error('주변 건물 데이터가 너무 큽니다.');
+  const value = JSON.parse(body);
+  if (!value.success) throw new Error('장소 데이터를 가져올 수 없습니다.');
+  cache.set(key, { value, expires: Date.now() + ttl });
+  return value;
+}
+
+export async function searchPlaces(query, options) {
+  const q = String(query || '').trim();
+  if (q.length < 2 || q.length > 120) throw new Error('장소나 주소를 2~120자로 입력하세요.');
+  const data = await provider(`/places/?q=${encodeURIComponent(q)}&limit=5`, `places:${q.toLowerCase()}`, options);
+  return { source: data.source, places: (data.places || []).filter(p => Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lon))).map(p => ({
+    name: p.name, detail: [p.state, p.country].filter(Boolean).join(', '), lat: Number(p.lat), lon: Number(p.lon), type: p.type
+  })) };
+}
+
+export async function nearbyBuildings(lat, lon, options) {
+  if (lat === null || lon === null || lat === '' || lon === '') throw new Error('유효한 위치 좌표가 필요합니다.');
+  const latitude = Number(lat), longitude = Number(lon);
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) throw new Error('유효한 위치 좌표가 필요합니다.');
+  const data = await provider(`/buildings/?lat=${latitude}&lon=${longitude}&size_km=0.5`, `buildings:${latitude.toFixed(5)}:${longitude.toFixed(5)}`, options);
+  if (!['ok', 'partial'].includes(data.status) || data.buildings?.type !== 'FeatureCollection') throw new Error('이 위치의 건물 데이터가 제공되지 않습니다.');
+  return { geojson: data.buildings, status: data.status, truncated: Boolean(data.truncated), count: data.count, release: data.release };
+}

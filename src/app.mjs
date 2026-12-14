@@ -7,6 +7,55 @@ const room = { center: { x: 0, y: 0 }, width: 6, depth: 5, rotation: 0 };
 const site = { latitude: 37.5665, longitude: 126.978 };
 let importedBuildings = null;
 let homeId = null;
+let searchResults = [];
+let requestVersion = 0;
+async function json(url) {
+  const response = await fetch(url);
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || '데이터를 가져오지 못했습니다.');
+  return data;
+}
+function selectBuildings(result, label) {
+  const parsed = normalizeBuildings(result.geojson, site, { radius: 250 });
+  if (!parsed.buildings.length) throw new Error('이 위치 근처에 표시 가능한 건물이 없습니다. 다른 장소를 선택하세요.');
+  importedBuildings = parsed.buildings.slice(0, 250);
+  const selector = $('homeBuilding'); selector.replaceChildren();
+  for (const building of importedBuildings) selector.add(new Option(`${building.name} · ${building.height === null ? '높이 미상' : `${building.height.toFixed(1)}m${building.estimated ? ' (추정)' : ''}`}`, building.id));
+  selector.disabled = false;
+  homeId = importedBuildings.reduce((nearest, building) => {
+    const a = buildingCenter(building), b = buildingCenter(nearest);
+    return Math.hypot(a.x, a.y) < Math.hypot(b.x, b.y) ? building : nearest;
+  }, importedBuildings[0]).id;
+  selector.value = homeId;
+  $('dataStatus').textContent = `${label}: 건물 ${importedBuildings.length}개 표시 · 높이 미상 ${importedBuildings.filter(b => b.height === null).length}개. 목록에서 실제 집 건물을 선택하세요. ${result.status === 'partial' || result.truncated ? '일부 건물 자료가 누락되었을 수 있습니다.' : ''}`;
+  render();
+}
+async function loadPlace(place) {
+  const version = ++requestVersion;
+  $('dataStatus').textContent = `${place.name} 주변 건물을 불러오는 중…`;
+  try {
+    const result = await json(`/api/buildings?lat=${encodeURIComponent(place.lat)}&lon=${encodeURIComponent(place.lon)}`);
+    if (version !== requestVersion) return;
+    site.latitude = place.lat; site.longitude = place.lon;
+    selectBuildings(result, place.name);
+  } catch (error) { if (version === requestVersion) $('dataStatus').textContent = `건물 불러오기 실패: ${error.message}`; }
+}
+$('placeForm').addEventListener('submit', async event => {
+  event.preventDefault();
+  const version = ++requestVersion;
+  $('dataStatus').textContent = '장소를 검색하는 중…';
+  try {
+    const result = await json(`/api/places?q=${encodeURIComponent($('placeQuery').value.trim())}`);
+    if (version !== requestVersion) return;
+    searchResults = result.places;
+    const selector = $('placeResults'); selector.replaceChildren();
+    if (!searchResults.length) throw new Error('검색 결과가 없습니다. 다른 주소나 장소명을 입력하세요.');
+    for (const [i, place] of searchResults.entries()) selector.add(new Option(`${place.name}${place.detail ? ` · ${place.detail}` : ''}`, String(i)));
+    selector.disabled = false;
+    await loadPlace(searchResults[0]);
+  } catch (error) { if (version === requestVersion) $('dataStatus').textContent = `장소 검색 실패: ${error.message}`; }
+});
+$('placeResults').addEventListener('change', event => { const place = searchResults[Number(event.target.value)]; if (place) loadPlace(place); });
 const defaults = { wall: 'south', rotation: 0, floor: 3, height: 16, minute: 720, camera: 0, date: new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' }) };
 let settings;
 try { settings = { ...defaults, ...JSON.parse(localStorage.getItem('sunlight-demo') || '{}') }; } catch { settings = { ...defaults }; }
