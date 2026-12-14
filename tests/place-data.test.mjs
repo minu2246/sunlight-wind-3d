@@ -35,17 +35,16 @@ test('위도 경도로 검색하면 외부 장소 검색 없이 해당 위치를
   await assert.rejects(() => searchPlaces('95,200'), /범위/);
 });
 
-test('지번 주소는 브이월드 검색 결과의 좌표를 사용한다', async () => {
-  const fetcher = async url => {
-    assert.equal(url.searchParams.get('category'), 'PARCEL');
-    assert.equal(url.searchParams.get('query'), '관저동 1618-6');
-    assert.equal(url.searchParams.get('key'), 'test-key');
-    return { ok: true, json: async () => ({ response: { status: 'OK', result: { items: [
-      { address: { parcel: '대전광역시 서구 관저동 1618-6' }, point: { x: '127.3', y: '36.3' } }
-    ] } } }) };
+test('지번 주소는 카카오 주소 검색으로 좌표를 얻는다', async () => {
+  const fetcher = async (url, init) => {
+    assert.match(url, /search\/address\.json\?query=/);
+    assert.equal(init.headers.Authorization, 'KakaoAK test-key');
+    return { ok: true, json: async () => ({ documents: [
+      { address_name: '대전광역시 서구 관저동 1618-6', x: '127.3', y: '36.3' }
+    ] }) };
   };
-  const result = await searchPlaces('관저동 1618-6', { vworldKey: 'test-key', fetcher });
+  const result = await searchPlaces('관저동 1618-6', { kakaoKey: 'test-key', fetcher });
   assert.equal(result.places[0].lat, 36.3);
-  assert.equal(result.source, 'vworld-address');
-  await assert.rejects(() => searchPlaces('관저동 1618-6', { vworldKey: '' }), /키가 필요/);
+  assert.equal(result.source, 'kakao-address');
+  await assert.rejects(() => searchPlaces('관저동 1618-6', { kakaoKey: '' }), /키가 필요/);
 });
