@@ -77,3 +77,21 @@ test('서울 동지 정오는 남쪽 낮은 태양, 아침은 동쪽 태양', ()
   assert.ok(noon.azimuth > 170 && noon.azimuth < 190);
   assert.ok(morning.azimuth > 110 && morning.azimuth < 155);
 });
+
+test('지형 단면과 건물 바닥 높이 차를 직사광 판정에 반영한다', () => {
+  const room = { center: { x: 0, y: 0 }, width: 6, depth: 5, rotation: 0 };
+  const sun = { azimuth: 180, altitude: 10 };
+  const flat = directSunAt({ room, wall: 'south', sun, buildings: [] });
+  assert.equal(flat.possible, true);
+  const horizon = Array.from({ length: 72 }, () => [{ d: 400, h: 0 }, { d: 2000, h: 0 }]);
+  horizon[36] = [{ d: 400, h: 0 }, { d: 2000, h: 400 }]; // 남쪽 2km 앞 400m 산: 올려본각 11.3° > 태양고도 10°
+  const hill = directSunAt({ room, wall: 'south', sun, buildings: [], terrain: { horizon } });
+  assert.equal(hill.possible, false);
+  assert.match(hill.reason, /지형/);
+  assert.equal(directSunAt({ room, wall: 'south', sun: { azimuth: 180, altitude: 15 }, buildings: [], terrain: { horizon } }).possible, true);
+  // 남쪽 30m 앞 10m 건물: 평지면 안 가리지만(30·tan10° ≈ 5.3m + 창 1.5m) 바닥이 0m여도 가리는지 비교
+  const box = y => [{ x: -20, y }, { x: 20, y }, { x: 20, y: y - 10 }, { x: -20, y: y - 10 }];
+  const low = { id: 'a', name: '앞 건물', footprint: box(-30), height: 5, base: 0 };
+  assert.equal(directSunAt({ room, wall: 'south', sun, buildings: [low] }).possible, true);
+  assert.equal(directSunAt({ room, wall: 'south', sun, buildings: [{ ...low, base: 4 }] }).possible, false); // 언덕 위 4m
+});

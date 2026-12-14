@@ -77,6 +77,10 @@ export async function nearbyBuildings(lat, lon, options = {}) {
   if (lat === null || lon === null || lat === '' || lon === '') throw new Error('유효한 위치 좌표가 필요합니다.');
   const latitude = Number(lat), longitude = Number(lon);
   if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) throw new Error('유효한 위치 좌표가 필요합니다.');
+  return withTerrain(await buildingsAround(latitude, longitude, options), latitude, longitude, options);
+}
+
+async function buildingsAround(latitude, longitude, options) {
   const vworldKey = options.vworldKey ?? process.env.VWORLD_API_KEY;
   if (vworldKey) return vworldBuildings(latitude, longitude, vworldKey, options);
   const query = `[out:json][timeout:25];(way["building"](around:300,${latitude},${longitude});relation["building"]["type"="multipolygon"](around:300,${latitude},${longitude}););out tags geom;`;
@@ -115,8 +119,7 @@ async function vworldBuildings(latitude, longitude, key, options) {
   const floorHeight = ratios.length >= 5 ? ratios[ratios.length >> 1] : 3.3;
   const features = info.features.map(feature => {
     const p = feature.properties || {};
-    const outer = feature.geometry?.type === 'Polygon' ? feature.geometry.coordinates[0] : feature.geometry?.coordinates?.[0]?.[0] || [];
-    const center = outer.reduce((a, v) => [a[0] + v[0] / outer.length, a[1] + v[1] / outer.length], [0, 0]);
+    const center = ringCenter(feature.geometry);
     const match = spbd.find(s => polygonsOf(s.geometry).some(ringCoords => inside(center, ringCoords)))?.properties || {};
     const named = [p.bld_nm, p.dong_nm].filter(Boolean).join(' ');
     return { ...feature, properties: { name: named || match.name, label: named || match.label,
@@ -127,6 +130,51 @@ async function vworldBuildings(latitude, longitude, key, options) {
     truncated: info.truncated, count: features.length, source: 'vworld-lt_c_bldginfo' };
 }
 
+// 지형: Open-Meteo Elevation API(Copernicus DEM, 약 90m 격자, 키 불필요). 주소 지점 지반고를 0으로 두고
+// 건물마다 윤곽 중심의 지반고 차(base)를, 10° 방위마다 500m~7km 지형 단면(horizon)을 붙인다.
+// 무료 한도(분당 약 600지점) 때문에 건물 중심은 약 90m 격자(DEM 해상도)로 묶어 한 번만 묻는다.
+// ponytail: 90m 격자 표면모델이라 건물·나무가 일부 섞이고 골목 단위 경사는 뭉개진다. 정밀하게 하려면 국토지리정보원 5m DEM으로 교체.
+const ELEVATION = 'https://api.open-meteo.com/v1/elevation';
+// 해는 우리나라에서 방위 약 55°~305° 안에서만 뜨고 지므로 북쪽 방위는 묻지 않고, 그만큼 거리를 촘촘하게 잡는다.
+// ponytail: 산꼭대기가 표본 사이에 끼면 몇 m 낮게 잡힌다(2.5km 앞에서 약 0.3°). 더 정확히 하려면 방위·거리 표본을 늘리고 한도에 맞춰 나눠 요청.
+export const HORIZON_STEPS = [500, 700, 900, 1100, 1350, 1600, 1900, 2200, 2550, 2900, 3400, 4000, 4800, 6000];
+const SUN_AZIMUTH = az => az >= 50 && az <= 310;
+async function elevations(points, options) {
+  const chunks = [];
+  for (let i = 0; i < points.length; i += 100) chunks.push(points.slice(i, i + 100));
+  const values = await Promise.all(chunks.map(async chunk => {
+    const lat = chunk.map(p => p[0].toFixed(5)).join(','), lon = chunk.map(p => p[1].toFixed(5)).join(',');
+    const data = await provider(`${ELEVATION}?latitude=${lat}&longitude=${lon}`, `elevation:${lat}:${lon}`, options);
+    if (!Array.isArray(data.elevation) || data.elevation.length !== chunk.length) throw new Error('고도 응답 형식이 올바르지 않습니다.');
+    return data.elevation.map(Number);
+  }));
+  return values.flat();
+}
+async function withTerrain(result, latitude, longitude, options) {
+  try {
+    const m = 111_320, cos = Math.cos(latitude * Math.PI / 180);
+    const cell = ([lat, lon]) => `${Math.round(lat / .0008)}:${Math.round(lon / .001)}`;
+    const keys = result.geojson.features.map(f => { const [lon, lat] = ringCenter(f.geometry); return cell([lat || latitude, lon || longitude]); });
+    const cells = [...new Set(keys)], centers = cells.map(k => { const [a, b] = k.split(':').map(Number); return [a * .0008, b * .001]; });
+    const ray = [];
+    for (let az = 0; az < 360; az += 10) if (SUN_AZIMUTH(az)) for (const d of HORIZON_STEPS)
+      ray.push([latitude + d * Math.cos(az * Math.PI / 180) / m, longitude + d * Math.sin(az * Math.PI / 180) / (m * cos)]);
+    const values = await elevations([[latitude, longitude], ...centers, ...ray], options);
+    if (values.some(v => !Number.isFinite(v))) throw new Error('고도 값이 비어 있습니다.');
+    const ground = values[0], rest = values.slice(1 + centers.length);
+    const features = result.geojson.features.map((f, i) => ({ ...f, properties: { ...f.properties, base: values[1 + cells.indexOf(keys[i])] - ground } }));
+    let next = 0;
+    const horizon = Array.from({ length: 36 }, (_, k) => SUN_AZIMUTH(k * 10) ? HORIZON_STEPS.map(d => ({ d, h: rest[next++] - ground })) : []);
+    return { ...result, geojson: { ...result.geojson, features }, terrain: { ground, horizon, source: 'open-meteo-copernicus-dem90' } };
+  } catch (error) {
+    return { ...result, terrain: null, terrainError: error.message };
+  }
+}
+
+function ringCenter(geometry) {
+  const outer = geometry?.type === 'Polygon' ? geometry.coordinates[0] : geometry?.coordinates?.[0]?.[0] || [];
+  return outer.reduce((a, v) => [a[0] + v[0] / outer.length, a[1] + v[1] / outer.length], [0, 0]);
+}
 const polygonsOf = geometry => geometry?.type === 'Polygon' ? [geometry.coordinates[0]] : (geometry?.coordinates || []).map(polygon => polygon[0]);
 function inside([x, y], polygon) {
   let hit = false;

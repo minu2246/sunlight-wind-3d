@@ -7,7 +7,7 @@ import { facadeColor, createRealMap } from './map3d.mjs';
 const $ = id => document.getElementById(id);
 const room = { center: { x: 0, y: 0 }, width: 6, depth: 5, rotation: 0 };
 const site = { latitude: 37.5665, longitude: 126.978 };
-let importedBuildings = null;
+let importedBuildings = null, terrain = null; // terrain: 지형 고도(주소 지반고, 방위별 단면). 없으면 평지로 계산
 let homeId = null;
 let provisionalId = null; // 주소 건물로 확인되지 않은 자동 선택 건물
 let roomAnchor = null; // 클릭한 외벽 안쪽에 붙인 방 중심. 없으면 건물 중심에 임시 배치
@@ -26,6 +26,7 @@ function selectBuildings(result, label, pnu) {
   const parsed = normalizeBuildings(result.geojson, site, { radius: 400 });
   if (!parsed.buildings.length) throw new Error('이 위치 근처에 표시 가능한 건물이 없습니다. 다른 장소를 선택하세요.');
   importedBuildings = parsed.buildings;
+  terrain = result.terrain || null;
   const selector = $('homeBuilding'); selector.replaceChildren();
   for (const building of importedBuildings) selector.add(new Option(`${building.name} · ${building.height === null ? '높이 미상' : `${building.height.toFixed(1)}m${building.estimated ? ' (추정)' : ''}`}`, building.id));
   selector.disabled = false;
@@ -35,7 +36,7 @@ function selectBuildings(result, label, pnu) {
   provisionalId = pick.provisional ? homeId : null;
   selector.value = homeId;
   if (pick.provisional) selector.selectedOptions[0].text += ` · 임시 선택(주소 건물 아님, 약 ${Math.round(pick.distance)}m)`;
-  $('dataStatus').textContent = `${pick.provisional ? `⚠ 주소 좌표를 포함하는 건물 윤곽이 데이터에 없습니다. 약 ${Math.round(pick.distance)}m 떨어진 가장 가까운 건물을 임시 선택했을 뿐 주소의 건물이 아닐 수 있습니다. 지도에서 실제 건물을 직접 선택하세요.` : '주소 좌표 또는 지번(필지)에 해당하는 건물을 자동 선택했습니다.'} ${label}: 건물 ${importedBuildings.length}개 표시 · 높이 미상 ${importedBuildings.filter(b => b.height === null).length}개. 목록에서 실제 집 건물을 선택하세요. ${result.status === 'partial' || result.truncated ? '일부 건물 자료가 누락되었을 수 있습니다.' : ''}`;
+  $('dataStatus').textContent = `${pick.provisional ? `⚠ 주소 좌표를 포함하는 건물 윤곽이 데이터에 없습니다. 약 ${Math.round(pick.distance)}m 떨어진 가장 가까운 건물을 임시 선택했을 뿐 주소의 건물이 아닐 수 있습니다. 지도에서 실제 건물을 직접 선택하세요.` : '주소 좌표 또는 지번(필지)에 해당하는 건물을 자동 선택했습니다.'} ${label}: 건물 ${importedBuildings.length}개 표시 · 높이 미상 ${importedBuildings.filter(b => b.height === null).length}개. 목록에서 실제 집 건물을 선택하세요. ${terrain ? `지형 반영(주소 지반고 ${Math.round(terrain.ground)}m, 건물 바닥 높이 차 ${Math.round(Math.min(...importedBuildings.map(b => b.base)))}~+${Math.round(Math.max(...importedBuildings.map(b => b.base)))}m). ` : `⚠ 지형 고도를 받지 못해 평지로 계산합니다${result.terrainError ? ` (${result.terrainError})` : ''}. `}${result.status === 'partial' || result.truncated ? '일부 건물 자료가 누락되었을 수 있습니다.' : ''}`;
   render();
 }
 async function loadPlace(place) {
@@ -112,7 +113,7 @@ $('buildingFile').addEventListener('change', async event => {
     const center = geojsonCenter(geojson);
     const result = normalizeBuildings(geojson, center, { radius: 500 });
     if (!result.buildings.length) throw new Error('파일 중심에서 500m 안에 읽을 수 있는 건물 도형이 없습니다. WGS84 좌표를 확인하세요.');
-    site.latitude = center.latitude; site.longitude = center.longitude;
+    site.latitude = center.latitude; site.longitude = center.longitude; terrain = null;
     if (result.buildings.length > 250) throw new Error('현재 검증 화면은 건물 250개까지만 처리합니다. 범위를 줄인 파일을 선택하세요.');
     importedBuildings = result.buildings;
     const selector = $('homeBuilding'); selector.replaceChildren();
@@ -296,7 +297,7 @@ function litStrips(windows, list, sun, floor) {
     const strip = win.width / STRIPS;
     for (let i = 0; i < STRIPS; i++) {
       const mid = -win.width / 2 + strip * (i + .5);
-      if (directSunAt({ room, wall: win.wall, offset: win.offset + mid, sun, buildings: list, floor, sill: win.sill, windowHeight: win.height }).possible === true)
+      if (directSunAt({ room, wall: win.wall, offset: win.offset + mid, sun, buildings: list, floor, sill: win.sill, windowHeight: win.height, terrain }).possible === true)
         strips.push({ win, index, a: roomLocal(win, mid - strip / 2), b: roomLocal(win, mid + strip / 2) });
     }
   });
@@ -362,7 +363,8 @@ function drawRoom3d() {
     const sunSide = sun.altitude > 0 ? { x: -light.x / Math.cos(el), y: -light.y / Math.cos(el) } : null;
     ctx.lineWidth = 1;
     for (const { b, pts } of blocks) {
-      const top = (b.height ?? 3) - base, facade = b.height === null ? '#c9c3b6' : facadeColor(b.id);
+      // 땅은 평면으로 그리므로, 지반이 높은 건물은 외벽을 평면 땅까지 내려 떠 보이지 않게 한다.
+      const foot = (b.base || 0) - base, low = Math.min(foot, -base), top = (b.height ?? 3) + foot, facade = b.height === null ? '#c9c3b6' : facadeColor(b.id);
       const area = pts.reduce((sum, p, i) => { const q = pts[(i + 1) % pts.length]; return sum + p.x * q.y - q.x * p.y; }, 0);
       const floors = b.height === null ? 0 : Math.min(50, Math.round(b.height / 2.8));
       pts.forEach((p, i) => {
@@ -371,13 +373,13 @@ function drawRoom3d() {
         const mid = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
         if (n.x * (mid.x - eye.x) + n.y * (mid.y - eye.y) >= 0) return; // 뒷면
         const k = sunSide ? .68 + .32 * Math.max(0, n.x * sunSide.x + n.y * sunSide.y) : .62;
-        path([{ ...p, z: -base }, { ...q, z: -base }, { ...q, z: top }, { ...p, z: top }]);
+        path([{ ...p, z: low }, { ...q, z: low }, { ...q, z: top }, { ...p, z: top }]);
         ctx.fillStyle = tint(facade, k); ctx.fill(); ctx.strokeStyle = tint(facade, k * .8); ctx.stroke();
         const cols = Math.floor(len / 3);
         if (!floors || !cols || Math.hypot(mid.x - eye.x, mid.y - eye.y) > 120) return;
         ctx.beginPath();
         for (let fl = 0; fl < floors; fl++) for (let c = 0; c < cols; c++) {
-          const t0 = ((c + .5) * len / cols - .7) / len, t1 = ((c + .5) * len / cols + .7) / len, z0 = fl * 2.8 + .9 - base, z1 = z0 + 1.3;
+          const t0 = ((c + .5) * len / cols - .7) / len, t1 = ((c + .5) * len / cols + .7) / len, z0 = fl * 2.8 + .9 + foot, z1 = z0 + 1.3;
           const at = t => ({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t });
           path([{ ...at(t0), z: z0 }, { ...at(t1), z: z0 }, { ...at(t1), z: z1 }, { ...at(t0), z: z1 }], false);
         }
@@ -566,7 +568,7 @@ function render(){
   const minute=Number(settings.minute), instant=new Date(`${settings.date}T00:00:00+09:00`);instant.setTime(instant.getTime()+minute*60000);
   const sun=solarPosition(instant,site.latitude,site.longitude);
   const win=fitWindow(current()), all=settings.windows.map(fitWindow);
-  const sunFor=(w,s)=>directSunAt({room,wall:w.wall,offset:w.offset,sun:s,buildings:list,floor,sill:w.sill,windowHeight:w.height,windowWidth:w.width});
+  const sunFor=(w,s)=>directSunAt({room,wall:w.wall,offset:w.offset,sun:s,buildings:list,floor,sill:w.sill,windowHeight:w.height,windowWidth:w.width,terrain});
   const judgement=sunFor(win,sun);
   const day=dailyIntervals({date:settings.date,...site,evaluate:s=>{const r=all.map(w=>sunFor(w,s));return r.find(x=>x.possible===true)??r.find(x=>x.possible===null)??r[0];}});
   const intervals=day.intervals;

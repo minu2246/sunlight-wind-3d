@@ -69,7 +69,7 @@ export function normalizeBuildings(geojson, site, { floorHeight = 2.8, radius = 
         const id = `${sourceId}:${index}:${part}`;
         const properties = feature.properties || {};
         buildings.push({ id, name: String(properties.name || `건물 ${index + 1}`), footprint: outline,
-          ...buildingHeight(properties, floorHeight), source: 'imported-geojson', sourceId, pnu: properties.pnu || null,
+          ...buildingHeight(properties, floorHeight), source: 'imported-geojson', sourceId, pnu: properties.pnu || null, base: Number(properties.base) || 0,
           label: properties.label || properties.name || properties['addr:housenumber'] || null, holesIgnored: rings.length > 1 });
         if (rings.length > 1) warnings.push(`${id}: 내부 구멍 형상은 아직 반영되지 않았습니다.`);
       } catch (error) { warnings.push(`${feature.id ?? index}: ${error.message}`); }

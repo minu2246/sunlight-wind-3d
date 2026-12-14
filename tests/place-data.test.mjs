@@ -26,7 +26,7 @@ test('선택한 위치의 Overpass 건물을 GeoJSON으로 바꾸고 실패한 �
     return reply({ remark: 'runtime error: timeout', elements: [] });
   };
   const result = await nearbyBuildings(37.5665, 126.978, { fetcher });
-  assert.equal(calls.length, 4); // 미러 3개 + 504 미러 재시도 1회
+  assert.equal(calls.filter(url => !String(url).includes('elevation')).length, 4); // 미러 3개 + 504 미러 재시도 1회 (지형 고도 요청 제외)
   assert.equal(result.status, 'partial');
   assert.equal(result.geojson.type, 'FeatureCollection');
   await assert.rejects(() => nearbyBuildings(null, 126.978, { fetcher }), /좌표/);

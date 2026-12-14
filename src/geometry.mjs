@@ -47,12 +47,21 @@ export function firstBuildingHit(origin, bearing, buildings) {
   return nearest;
 }
 
+// 지형 단면(방위를 horizon.length 등분, [{d, h}], h는 주소 지반고 기준)에서 해를 가리는 첫 지점. height는 창문의 지반고 기준 높이.
+export function terrainHit(terrain, sun, height) {
+  const n = terrain?.horizon?.length;
+  const samples = n && terrain.horizon[Math.round(sun.azimuth / (360 / n)) % n];
+  return samples?.find(s => s.h >= height + s.d * Math.tan(rad(sun.altitude))) || null;
+}
+
 // ponytail: samples the window centre and both side edges only; add more points if narrow gaps between buildings matter.
-export function directSunAt({ room, wall, sun, buildings, floor = 1, floorHeight = 2.8, sill = 0.9, windowHeight = 1.2, windowWidth = 0, offset = 0 }) {
+export function directSunAt({ room, wall, sun, buildings, floor = 1, floorHeight = 2.8, sill = 0.9, windowHeight = 1.2, windowWidth = 0, offset = 0, terrain = null }) {
   if (sun.altitude <= 0) return { possible: false, reason: '태양이 지평선 아래' };
   const normal = direction(windowBearing(room, wall));
   if (dot(normal, direction(sun.azimuth)) <= 0) return { possible: false, reason: '창문 반대편의 태양' };
   const height = (floor - 1) * floorHeight + sill + windowHeight / 2;
+  const ridge = terrainHit(terrain, sun, height);
+  if (ridge) return { possible: false, reason: `지형(산·언덕) 차폐 · 약 ${(ridge.d / 1000).toFixed(1)}km 앞 +${Math.round(ridge.h)}m`, ridge };
   const offsets = windowWidth > 0 ? [0, -windowWidth / 2, windowWidth / 2] : [0];
   const results = offsets.map(o => sunFrom(windowPosition(room, wall, offset + o), height, sun, buildings));
   const lit = results.filter(result => result.possible === true).length;
@@ -65,7 +74,7 @@ function sunFrom(origin, height, sun, buildings) {
   let unknown = null;
   for (const hit of candidates) {
     if (hit.building.height === null || hit.building.height === undefined) { unknown ??= hit; continue; }
-    if (hit.building.height >= height + hit.distance * Math.tan(rad(sun.altitude))) {
+    if ((hit.building.base || 0) + hit.building.height >= height + hit.distance * Math.tan(rad(sun.altitude))) {
       return { possible: false, reason: `${hit.building.name} 차폐`, hit };
     }
   }
