@@ -53,7 +53,7 @@ export async function searchPlaces(query, options = {}) {
     if (data.documents?.length) {
       const places = data.documents.map(doc => ({
         name: doc.address_name, detail: doc.road_address?.building_name || '주소 검색 결과',
-        lat: Number(doc.y), lon: Number(doc.x), type: 'address'
+        lat: Number(doc.y), lon: Number(doc.x), type: 'address', pnu: parcelPnu(doc.address)
       })).filter(place => Number.isFinite(place.lat) && Number.isFinite(place.lon));
       if (places.length) return { source: 'kakao-address', places };
     }
@@ -66,15 +66,45 @@ export async function searchPlaces(query, options = {}) {
   })) };
 }
 
-export async function nearbyBuildings(lat, lon, options) {
+// 필지고유번호(PNU) 19자리 = 법정동코드 10 + 산 여부(1 일반, 2 산) + 본번 4 + 부번 4
+export function parcelPnu(address) {
+  if (!/^\d{10}$/.test(address?.b_code || '') || !/^\d+$/.test(address.main_address_no || '')) return null;
+  return address.b_code + (address.mountain_yn === 'Y' ? '2' : '1')
+    + address.main_address_no.padStart(4, '0') + String(address.sub_address_no || '0').padStart(4, '0');
+}
+
+export async function nearbyBuildings(lat, lon, options = {}) {
   if (lat === null || lon === null || lat === '' || lon === '') throw new Error('유효한 위치 좌표가 필요합니다.');
   const latitude = Number(lat), longitude = Number(lon);
   if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) throw new Error('유효한 위치 좌표가 필요합니다.');
+  const vworldKey = options.vworldKey ?? process.env.VWORLD_API_KEY;
+  if (vworldKey) return vworldBuildings(latitude, longitude, vworldKey, options);
   const query = `[out:json][timeout:25];(way["building"](around:300,${latitude},${longitude});relation["building"]["type"="multipolygon"](around:300,${latitude},${longitude}););out tags geom;`;
   const data = await provider(OVERPASS, `buildings:${latitude.toFixed(5)}:${longitude.toFixed(5)}`, { ...options, body: `data=${encodeURIComponent(query)}` });
   if (!Array.isArray(data.elements)) throw new Error('이 위치의 건물 데이터가 제공되지 않습니다.');
   const geojson = overpassToGeojson(data.elements);
   return { geojson, status: data.remark ? 'partial' : 'ok', truncated: Boolean(data.remark), count: geojson.features.length, release: data.osm3s?.timestamp_osm_base, source: 'openstreetmap-overpass' };
+}
+
+// V-World 2D 데이터 API의 도로명주소 건물(LT_C_SPBD). 건물관리번호 앞 19자리가 필지 PNU다.
+async function vworldBuildings(latitude, longitude, key, options) {
+  const domain = options.vworldDomain ?? process.env.VWORLD_DOMAIN;
+  if (!domain) throw new Error('V-World 키를 등록할 때 입력한 서비스 URL을 서버의 VWORLD_DOMAIN에 설정하세요.');
+  const dLat = 250 / 111_320, dLon = dLat / Math.cos(latitude * Math.PI / 180); // 500m 정사각형
+  const params = new URLSearchParams({ service: 'data', version: '2.0', request: 'GetFeature', data: 'LT_C_SPBD', key, domain,
+    format: 'json', crs: 'EPSG:4326', size: '1000', geometry: 'true', attribute: 'true',
+    geomFilter: `BOX(${longitude - dLon},${latitude - dLat},${longitude + dLon},${latitude + dLat})` });
+  const { response } = await provider(`https://api.vworld.kr/req/data?${params}`, `vworld:${latitude.toFixed(5)}:${longitude.toFixed(5)}`, options);
+  if (response?.status === 'ERROR') throw new Error(`V-World 오류 (${response.error?.code}): ${response.error?.text}`);
+  const features = (response?.result?.featureCollection?.features || []).map(feature => {
+    const p = feature.properties || {};
+    return { ...feature, properties: { name: p.buld_nm || [p.rd_nm, p.buld_no].filter(Boolean).join(' ') || undefined,
+      'building:levels': p.gro_flo_co, pnu: String(p.bd_mgt_sn || '').slice(0, 19) || null } };
+  });
+  // ponytail: 첫 페이지(1000동)만 받는다. 더 밀집한 지역에서 부족하면 page 반복 추가.
+  const total = Number(response?.record?.total || features.length);
+  return { geojson: { type: 'FeatureCollection', features }, status: total > features.length ? 'partial' : 'ok',
+    truncated: total > features.length, count: features.length, source: 'vworld-lt_c_spbd' };
 }
 
 const ring = geometry => (geometry || []).map(point => [point.lon, point.lat]);

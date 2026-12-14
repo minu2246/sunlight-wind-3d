@@ -69,7 +69,7 @@ export function normalizeBuildings(geojson, site, { floorHeight = 2.8, radius = 
         const id = `${sourceId}:${index}:${part}`;
         const properties = feature.properties || {};
         buildings.push({ id, name: String(properties.name || `건물 ${index + 1}`), footprint: outline,
-          ...buildingHeight(properties, floorHeight), source: 'imported-geojson', sourceId, holesIgnored: rings.length > 1 });
+          ...buildingHeight(properties, floorHeight), source: 'imported-geojson', sourceId, pnu: properties.pnu || null, holesIgnored: rings.length > 1 });
         if (rings.length > 1) warnings.push(`${id}: 내부 구멍 형상은 아직 반영되지 않았습니다.`);
       } catch (error) { warnings.push(`${feature.id ?? index}: ${error.message}`); }
     }
@@ -90,9 +90,9 @@ export function buildingAtLocation(buildings, point = { x: 0, y: 0 }) {
   }) || null;
 }
 
-// 주소 좌표(원점)를 포함한 건물이 있으면 확정, 없으면 가장 가까운 건물을 임시(provisional)로 고른다.
-export function pickHomeBuilding(buildings, point = { x: 0, y: 0 }) {
-  const matched = buildingAtLocation(buildings, point);
+// 주소 좌표(원점)를 포함하거나 주소 필지(PNU)에 속한 건물이면 확정, 없으면 가장 가까운 건물을 임시(provisional)로 고른다.
+export function pickHomeBuilding(buildings, point = { x: 0, y: 0 }, pnu = null) {
+  const matched = buildingAtLocation(buildings, point) || (pnu && buildings.find(building => building.pnu === pnu)) || null;
   if (matched) return { building: matched, provisional: false, distance: 0 };
   let best = null, distance = Infinity;
   for (const building of buildings) {
