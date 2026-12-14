@@ -76,3 +76,16 @@ export function normalizeBuildings(geojson, site, { floorHeight = 2.8, radius = 
   }
   return { buildings, warnings };
 }
+
+export function buildingAtLocation(buildings, point = { x: 0, y: 0 }) {
+  return buildings.find(building => {
+    const polygon = building.footprint;
+    let inside = false;
+    for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+      const a = polygon[i], b = polygon[j];
+      if ((a.y > point.y) !== (b.y > point.y)
+        && point.x < (b.x - a.x) * (point.y - a.y) / (b.y - a.y) + a.x) inside = !inside;
+    }
+    return inside;
+  }) || null;
+}
