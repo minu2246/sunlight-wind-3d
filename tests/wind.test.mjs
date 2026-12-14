@@ -46,3 +46,14 @@ test('마주 보는 벽의 창은 맞통풍, 한 벽뿐이면 단면 환기', ()
   assert.equal(roomVentilation(corner.map(w => windowWind({ room, win: w, season: onlyFrom(6), buildings: [] })), corner, onlyFrom(6)).kind, 'adjacent'); // 남동풍: 남쪽 창으로 들어와 서쪽 창으로 빠진다
   assert.equal(roomVentilation([], [win('south')], south).kind, 'single');
 });
+
+test('실제 지도 바람 화살표는 바람이 오는 쪽에서 방을 향하고 지붕 위에 뜬다', async () => {
+  const { windArrow } = await import('../src/map3d.mjs');
+  const site = { latitude: 36.3, longitude: 127.3 };
+  const arrow = windArrow({ center: { x: 0, y: 0 } }, site, { k: 10, freq: .17, speed: 3.3 }, 20).features[0]; // 남서풍
+  const [tail, , , tip] = arrow.geometry.coordinates[0];
+  assert.ok(tail[0] < site.longitude && tail[1] < site.latitude); // 꼬리는 남서쪽
+  assert.ok(tip[0] < site.longitude && tip[0] > tail[0]); // 머리는 방 바로 앞(남서 12m)
+  assert.equal(arrow.properties.base, 28);
+  assert.equal(windArrow({ center: { x: 0, y: 0 } }, site, null).features.length, 0);
+});

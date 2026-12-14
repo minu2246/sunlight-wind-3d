@@ -689,7 +689,7 @@ function render(){
   const uncertain = day.samples.some(sample => sample.unknown);
   $('intervalText').textContent=(intervals.length?intervals.map(i=>`${formatMinute(i.start)}–${formatMinute(i.end)}`).join(' · '):'이 배치에서 예상 구간 없음')+(uncertain?' · 높이 미상 건물 때문에 일부 시간은 판정 불가':'');
   renderScene();
-  realMap?.sync({ buildings: importedBuildings, site, homeId, room, wall });
+  realMap?.sync({ buildings: importedBuildings, site, homeId, room, wall, wind: currentWind().top });
   drawMap(list,bearing,position,sun);drawRoom(list,sun,floor);drawWind(all,list,floor);
   try{localStorage.setItem('sunlight-demo',JSON.stringify(settings));}catch{}
 }
@@ -717,7 +717,7 @@ async function initializeRealMap() {
     });
     $('neighborhood').closest('.neighborhood-panel').classList.add('real-map-ready');
     realMap.resize();
-    realMap.sync({ buildings: importedBuildings, site, homeId, room, wall: settings.wall });
+    realMap.sync({ buildings: importedBuildings, site, homeId, room, wall: settings.wall, wind: currentWind().top });
   } catch (error) {
     element.hidden = true;
     status.textContent = `실제 지도 로딩 실패: ${error.message} · 기존 3D 모형을 표시합니다.`;

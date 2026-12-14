@@ -37,6 +37,19 @@ export function windowLine(room, wall, site) {
   ] }, properties: {} };
 }
 
+// 주풍 화살표: 바람이 불어오는 쪽 약 110m에서 방 12m 앞까지, 내 건물 지붕보다 8m 위에 띄운 납작한 입체 화살표.
+// top은 wind.mjs prevailing()의 {k, freq, speed}(k: 16방위, 0 = 북).
+export function windArrow(room, site, top, roofHeight = 14) {
+  if (!top) return { type: 'FeatureCollection', features: [] };
+  const from = direction(top.k * 22.5), u = { x: -from.x, y: -from.y }, n = { x: u.y, y: -u.x };
+  const at = (k, side = 0) => ({ x: room.center.x + from.x * k + n.x * side, y: room.center.y + from.y * k + n.y * side });
+  const shaft = 4, head = 12, neck = 12 + 26;
+  const ring = [at(110, shaft), at(neck, shaft), at(neck, head), at(12), at(neck, -head), at(neck, -shaft), at(110, -shaft), at(110, shaft)];
+  const base = (roofHeight ?? 14) + 8;
+  return { type: 'FeatureCollection', features: [{ type: 'Feature', properties: { base, top: base + 2 },
+    geometry: { type: 'Polygon', coordinates: [ring.map(p => toLongitudeLatitude(p, site))] } }] };
+}
+
 export async function createRealMap({ container, onSelect, onStatus }) {
   const maplibregl = await import('https://unpkg.com/maplibre-gl@6.22.0/dist/maplibre-gl.mjs');
   // maplibre-gl 6에는 supported()가 없어 WebGL 컨텍스트를 직접 확인한다.
@@ -75,6 +88,10 @@ export async function createRealMap({ container, onSelect, onStatus }) {
   map.addLayer({ id: 'window-direction-line', source: 'window-direction', type: 'line', paint: {
     'line-color': '#e76131', 'line-width': 5, 'line-opacity': .95
   } });
+  map.addSource('wind-arrow', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+  map.addLayer({ id: 'wind-arrow-3d', source: 'wind-arrow', type: 'fill-extrusion', paint: {
+    'fill-extrusion-color': '#2f7fa8', 'fill-extrusion-base': ['get', 'base'], 'fill-extrusion-height': ['get', 'top'], 'fill-extrusion-opacity': .85
+  } });
   map.on('click', 'analysis-buildings-3d', event => {
     const id = event.features?.[0]?.id;
     if (id !== undefined) onSelect(String(id), [event.lngLat.lng, event.lngLat.lat]);
@@ -86,7 +103,7 @@ export async function createRealMap({ container, onSelect, onStatus }) {
   let lastBuildings = null;
   let lastHome = null;
   return {
-    sync({ buildings, site, homeId, room, wall }) {
+    sync({ buildings, site, homeId, room, wall, wind }) {
       const location = `${site.latitude},${site.longitude}`;
       if (location !== lastSite) {
         map.flyTo({ center: [site.longitude, site.latitude], zoom: 16.5, pitch: 60, bearing: map.getBearing(), duration: lastSite ? 900 : 0 });
@@ -97,6 +114,8 @@ export async function createRealMap({ container, onSelect, onStatus }) {
         map.setLayoutProperty('osm-buildings-3d', 'visibility', buildings ? 'none' : 'visible');
         lastBuildings = buildings; lastHome = homeId;
       }
+      const home = buildings?.find(building => building.id === homeId);
+      map.getSource('wind-arrow').setData(buildings && home ? windArrow(room, site, wind, home.height) : { type: 'FeatureCollection', features: [] });
       map.getSource('window-direction').setData(buildings && homeId ? windowLine(room, wall, site) : { type: 'FeatureCollection', features: [] });
     },
     reset() { map.easeTo({ bearing: -35, pitch: 60, zoom: 16.5 }); },
