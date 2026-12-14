@@ -23,6 +23,12 @@ async function provider(path, key, { fetcher = fetch, ttl = 86_400_000 } = {}) {
 export async function searchPlaces(query, options) {
   const q = String(query || '').trim();
   if (q.length < 2 || q.length > 120) throw new Error('장소나 주소를 2~120자로 입력하세요.');
+  const coordinates = q.match(/^([+-]?\d{1,2}(?:\.\d+)?)\s*[,，]\s*([+-]?\d{1,3}(?:\.\d+)?)$/);
+  if (coordinates) {
+    const lat = Number(coordinates[1]), lon = Number(coordinates[2]);
+    if (Math.abs(lat) > 90 || Math.abs(lon) > 180) throw new Error('위도·경도 범위를 확인하세요.');
+    return { source: 'coordinates', places: [{ name: `좌표 ${lat}, ${lon}`, detail: '직접 입력', lat, lon, type: 'coordinates' }] };
+  }
   const data = await provider(`/places/?q=${encodeURIComponent(q)}&limit=5`, `places:${q.toLowerCase()}`, options);
   return { source: data.source, places: (data.places || []).filter(p => Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lon))).map(p => ({
     name: p.name, detail: [p.state, p.country].filter(Boolean).join(', '), lat: Number(p.lat), lon: Number(p.lon), type: p.type
