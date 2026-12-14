@@ -12,6 +12,7 @@ let homeId = null;
 let provisionalId = null; // 주소 건물로 확인되지 않은 자동 선택 건물
 let roomAnchor = null; // 클릭한 외벽 안쪽에 붙인 방 중심. 없으면 건물 중심에 임시 배치
 let mapTransform = null; // 2D 위치도 화면 좌표 → 지역 좌표 변환용
+let mapZoom = 4; // 2D 위치도 배율. 1 = 불러온 건물 전체, 기본은 방 주변 확대
 let searchResults = [];
 let requestVersion = 0;
 let realMap = null;
@@ -231,7 +232,7 @@ function drawMap(list, bearing, position, sun) {
   const home = importedBuildings?.find(building => building.id === homeId);
   const all = home ? [...list, home] : list;
   const extent = Math.max(37.5, ...all.flatMap(building => building.footprint.map(point => Math.max(Math.abs(point.x - room.center.x), Math.abs(point.y - room.center.y)) + 10)));
-  const unit = Math.min(width, height) / (2 * extent);
+  const unit = Math.min(width, height) / (2 * extent) * mapZoom;
   mapTransform = { unit, width, height, center: { ...room.center } };
   const xy = p => ({ x: width / 2 + (p.x - room.center.x) * unit, y: height / 2 - (p.y - room.center.y) * unit });
   ctx.fillStyle = '#eef0ea'; ctx.fillRect(0, 0, width, height);
@@ -245,7 +246,7 @@ function drawMap(list, bearing, position, sun) {
     ctx.closePath(); ctx.fillStyle = fill; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = stroke; ctx.stroke();
   }
   for (const b of list) { polygon(b.footprint, b.color); const center = xy(buildingCenter(b)); ctx.fillStyle='#fff'; ctx.font='bold 11px sans-serif'; ctx.textAlign='center'; ctx.fillText(b.height === null ? '?' : `${Math.round(b.height)}m`, center.x, center.y); }
-  polygon(home ? home.footprint : rectangle(0,0,15,13), '#dae0d8', '#758e91');
+  polygon(home ? home.footprint : rectangle(0,0,15,13), '#f8d9c2', '#e4783d'); // 내 건물: 3D 지도와 같은 주황 강조
   polygon(rectangle(0,0,room.width,room.depth).map(p=>add(rotate(p,room.rotation),room.center)), '#173d46', '#fff');
   const p = xy(position), end = xy(add(position, scale(direction(bearing), 8)));
   ctx.strokeStyle='#ef873c';ctx.lineWidth=4;ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(end.x,end.y);ctx.stroke();
@@ -328,6 +329,11 @@ $('view').addEventListener('wheel', event => {
   event.preventDefault();
   settings.viewBack = Math.max(.3, Math.min(4, Number(settings.viewBack) + (event.deltaY > 0 ? .2 : -.2))).toFixed(1);
   $('viewBack').value = settings.viewBack; render();
+}, { passive: false });
+$('map').addEventListener('wheel', event => {
+  event.preventDefault();
+  mapZoom = Math.max(1, Math.min(20, mapZoom * (event.deltaY < 0 ? 1.2 : 1 / 1.2)));
+  render();
 }, { passive: false });
 window.addEventListener('resize',render);render();
 async function initializeRealMap() {
