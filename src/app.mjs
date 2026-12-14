@@ -4,7 +4,7 @@ import { normalizeBuildings, estimateMissingHeights, geojsonCenter, pickHomeBuil
 import { fitCamera, drawNeighborhood, pointInPolygon } from './neighborhood3d.mjs';
 import { facadeColor, createRealMap } from './map3d.mjs';
 import { SEASONS, SECTOR_NAMES, windowWind, roomVentilation, windGrade, draftShare, windPeriod, prevailing, windAtHeight } from './wind.mjs';
-import { flowSetup, particlePath, lengths, pointAt } from './windflow.mjs';
+import { flowSetup, streamlines, passBy, seeded, lengths, pointAt } from './windflow.mjs';
 
 const $ = id => document.getElementById(id);
 const room = { center: { x: 0, y: 0 }, width: 6, depth: 5, rotation: 0 };
@@ -465,35 +465,41 @@ function drawRoom3d() {
   }
   ctx.fillStyle = '#173d46'; ctx.font = 'bold 12px sans-serif'; ctx.textAlign = 'left';
   ctx.fillText(inside ? '방 안 시점 · 드래그: 둘러보기 · 휠: 앞뒤 이동 · 벽 클릭: 창문 추가 · 창문 드래그: 이동' : '위에서 보기 · 안쪽 벽 클릭: 창문 추가 · 창문 드래그: 이동 · 빈 곳 드래그: 회전 · 휠: 확대', 12, 20);
-  if (wind.top) { ctx.fillStyle = '#245f80'; ctx.fillText(`${REDUCE_MOTION ? '파란 화살표' : '바람 줄기'}: ${wind.label} 주풍 ${SECTOR_NAMES[wind.top.k]}풍(${Math.round(wind.top.freq * 100)}%)이 창으로 들고 나는 방향 · 05에서 계절·시간대 선택`, 12, 38); }
+  if (flowNote) { ctx.fillStyle = '#245f80'; `${REDUCE_MOTION ? '파란 화살표' : '바람 줄기'}: ${flowNote}`.split('\n').forEach((text, i) => ctx.fillText(text, 12, 38 + 16 * i)); }
 }
-// 바람 줄기 애니메이션: 3D 방 위에 겹친 캔버스(#room3dWind)에 입자를 그린다. 방 장면은 다시 그리지 않고 room3dCamera 투영만 쓴다.
-// 들어오는 양은 창마다 (cos × 창 높이 풍속 × 바람 그늘 계수 × 폭), 방 안 속도는 바깥 풍속의 40%(실내 감속, 경험적 값).
+// 바람 줄기 애니메이션: 3D 방 위에 겹친 캔버스(#room3dWind)에 그린다. 방 장면은 다시 그리지 않고 room3dCamera 투영만 쓴다.
+// 고정 바람길(유선)을 옅게 깔고, 그 위로 꼬리가 긴 줄기가 흐른다. 창밖 부분은 창 구멍 안에서만 보이게 잘라 낸다.
+// 바람길 수는 창마다 (cos × 바람 그늘 계수)에 비례, 속도는 창 높이 풍속(바깥) · 그 40%(방 안, 경험적 실내 감속).
 const REDUCE_MOTION = matchMedia('(prefers-reduced-motion: reduce)').matches;
-let flow = null, flowKey = '', flowFrame = 0, flowLast = 0, flowVisible = true;
+let flow = null, flowKey = '', flowFrame = 0, flowLast = 0, flowVisible = true, flowNote = '';
 function setupFlow(windows, list, floor) {
   const wind = currentWind();
   const key = JSON.stringify([windows, wind.top?.k, wind.top?.speed, floor, room.rotation, homeId, list.length]);
   if (key === flowKey) return startFlow();
-  flowKey = key; flow = null;
-  if (!wind.top || REDUCE_MOTION) return startFlow();
-  const k = wind.top.k, from = direction(k * 22.5 - room.rotation);
+  flowKey = key; flow = null; flowNote = '';
+  if (!wind.top) return startFlow();
+  const k = wind.top.k, from = direction(k * 22.5 - room.rotation), name = `${wind.label} 주풍 ${SECTOR_NAMES[k]}풍(${Math.round(wind.top.freq * 100)}%)`;
   const wins = windows.map(w => ({ ...w, center: roomLocal(w, 0) }));
-  const speeds = windows.map(w => {
-    const r = windowWind({ room, win: w, floor, season: wind.season, buildings: list });
-    return r.sectors[k].cos > 0 ? windAtHeight(wind.top.speed, r.height) * r.sectors[k].factor : 0;
-  });
-  const setup = flowSetup(wins, from, speeds);
-  if (!setup.inlets.length) return startFlow();
-  const weights = setup.inlets.map(x => x.cos * x.speed * wins[x.i].width), total = weights.reduce((a, b) => a + b, 0);
-  const half = { W: room.width / 2, D: room.depth / 2, H: ROOM_HEIGHT };
-  const spawn = (spread = false) => {
-    let r = Math.random() * total, j = 0;
-    while (j < weights.length - 1 && (r -= weights[j]) > 0) j++;
-    const inlet = setup.inlets[j], pts = particlePath(wins, inlet, setup.outlets, from, half), lens = lengths(pts);
-    return { pts, lens, len: lens.at(-1), s: spread ? Math.random() * lens.at(-1) : 0, v: Math.max(.15, inlet.speed * .4), phase: Math.random() * 6.3 };
-  };
-  flow = { particles: Array.from({ length: Math.min(220, Math.round(40 + total * 14)) }, () => spawn(true)), spawn };
+  const results = windows.map(w => windowWind({ room, win: w, floor, season: wind.season, buildings: list }));
+  const outside = results.map(r => windAtHeight(wind.top.speed, r.height));
+  const speeds = results.map((r, i) => r.sectors[k].cos > 0 ? outside[i] * r.sectors[k].factor : 0);
+  const setup = flowSetup(wins, from, speeds), half = { W: room.width / 2, D: room.depth / 2, H: ROOM_HEIGHT };
+  const fast = Math.max(0, ...speeds);
+  flowNote = !setup.inlets.length ? `${name}\n창들이 바람을 등지거나 비껴 있어 직접 들어오지 않습니다 · 창밖 흐름만 표시`
+    : `${name}\n창 높이 ${fast.toFixed(1)}m/s → 방 안 약 ${(fast * .4).toFixed(1)}m/s · ${setup.outlets.length ? '맞은편 창으로 빠지는 맞통풍' : '반대쪽 창이 없어 같은 창으로 드나드는 한쪽 환기'}`;
+  if (REDUCE_MOTION) return startFlow();
+  const openings = wins.map(w => { const a = roomLocal(w, -w.width / 2), b = roomLocal(w, w.width / 2); return [{ ...a, z: w.sill }, { ...b, z: w.sill }, { ...b, z: w.sill + w.height }, { ...a, z: w.sill + w.height }]; });
+  const lines = streamlines(wins, setup, from, half, inlet => Math.max(4, Math.min(12, Math.round(3 + 9 * inlet.cos * inlet.speed / Math.max(fast, .1)))))
+    .map(line => {
+      const pts = [...line.before, ...line.inside.slice(1), ...line.after.slice(1)], lens = lengths(pts);
+      return { pts, lens, len: lens.at(-1), sIn: lengths(line.before).at(-1), sOut: lens.at(-1) - lengths(line.after).at(-1), v: line.inlet.speed };
+    });
+  const inletSet = new Set(setup.inlets.map(x => x.i));
+  for (const [i, w] of wins.entries()) if (!inletSet.has(i)) for (const pts of passBy(w, from)) {
+    const lens = lengths(pts);
+    lines.push({ pts, lens, len: lens.at(-1), sIn: Infinity, sOut: Infinity, v: Math.max(.6, outside[i] * .6) }); // 바람 그늘 쪽은 약하게
+  }
+  flow = { lines, openings, comets: lines.flatMap((line, n) => [0, 1, 2].map(c => ({ line, s: (c / 3 + seeded(n + 7)() / 3) * line.len, phase: n * 1.7 + c }))) };
   startFlow();
 }
 function startFlow() {
@@ -511,19 +517,34 @@ function flowTick(now) {
     const d = { x: p.x - c.eye.x, y: p.y - c.eye.y, z: p.z - c.eye.z }, z = d.x * c.f.x + d.y * c.f.y + d.z * c.f.z;
     return z < .05 ? null : { x: c.width / 2 + (d.x * c.r.x + d.y * c.r.y) / z * c.focal, y: c.height / 2 - (d.x * c.u.x + d.y * c.u.y + d.z * c.u.z) / z * c.focal };
   };
-  ctx.lineCap = 'round';
-  flow.particles.forEach((p, i) => {
-    const gust = 1 + .3 * Math.sin(t * .8 + p.phase) + .12 * Math.sin(t * 2.7 + p.phase * 3); // 돌풍처럼 세졌다 약해짐
-    p.s += p.v * gust * dt;
-    if (p.s >= p.len) { flow.particles[i] = flow.spawn(); return; }
-    const tail = .12 + p.v * gust * .35, pts = [];
-    for (let j = 0; j <= 6; j++) { const q = project(pointAt(p.pts, p.lens, p.s - tail * j / 6)); if (q) pts.push(q); }
-    if (pts.length < 2) return;
-    const alpha = Math.min(1, p.s / .4, (p.len - p.s) / .4) * .85;
-    for (const [w, color] of [[3.2, `rgba(47,127,168,${alpha * .35})`], [1.5, `rgba(232,246,255,${alpha})`]]) {
-      ctx.beginPath(); pts.forEach((q, j) => j ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)); ctx.lineWidth = w; ctx.strokeStyle = color; ctx.stroke();
+  const isOut = (line, s) => s < line.sIn || s > line.sOut;
+  // 구간 [a, b]에서 바깥(outside=true) 또는 방 안 부분만 이어 그린다. style(k): k = 0(꼬리 끝)~1(머리)
+  const stroke = (line, a, b, outside, steps, style) => {
+    let prev = null;
+    for (let j = 0; j <= steps; j++) {
+      const s = a + (b - a) * j / steps;
+      const q = s >= 0 && s <= line.len && isOut(line, s) === outside ? project(pointAt(line.pts, line.lens, s)) : null;
+      if (q && prev) { const [w, color] = style(j / steps); ctx.beginPath(); ctx.moveTo(prev.x, prev.y); ctx.lineTo(q.x, q.y); ctx.lineWidth = w; ctx.strokeStyle = color; ctx.stroke(); }
+      prev = q;
     }
-  });
+  };
+  for (const comet of flow.comets) {
+    const line = comet.line, gust = 1 + .25 * Math.sin(t * .8 + comet.phase) + .1 * Math.sin(t * 2.6 + comet.phase * 2);
+    comet.s += line.v * (isOut(line, comet.s) ? 1 : .4) * gust * dt;
+    if (comet.s > line.len + 1) comet.s = -.2;
+  }
+  ctx.lineCap = 'round';
+  const pass = outside => {
+    for (const line of flow.lines) stroke(line, 0, line.len, outside, 24, () => [1.4, 'rgba(40,120,170,.22)']); // 바람길
+    for (const comet of flow.comets) {
+      stroke(comet.line, comet.s - 1.1, comet.s, outside, 12, k => [2.5 + 3 * k, `rgba(20,90,140,${(.1 + .45 * k).toFixed(2)})`]); // 진한 테두리(밝은 바닥·하늘 위에서도 보이게)
+      stroke(comet.line, comet.s - 1.1, comet.s, outside, 12, k => [.8 + 2 * k, `rgba(${Math.round(90 + 150 * k)},${Math.round(170 + 80 * k)},255,${(.2 + .8 * k).toFixed(2)})`]);
+    }
+  };
+  ctx.save(); ctx.beginPath();
+  for (const quad of flow.openings) { const s = quad.map(project); if (s.every(Boolean)) s.forEach((q, j) => j ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)), ctx.closePath(); }
+  ctx.clip(); pass(true); ctx.restore(); // 창밖: 창 구멍 안에서만
+  pass(false); // 방 안
   flowFrame = requestAnimationFrame(flowTick);
 }
 new IntersectionObserver(entries => { flowVisible = entries[0].isIntersecting; startFlow(); }).observe($('room3d'));

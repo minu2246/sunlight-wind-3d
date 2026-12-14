@@ -31,3 +31,18 @@ test('반대쪽 창이 없으면 같은 창으로 들어왔다 위쪽으로 나�
   const lens = lengths(path);
   assert.deepEqual(pointAt(path, lens, lens.at(-1)), path.at(-1));
 });
+
+test('바람길은 바깥에서 창으로 들어와 방을 지나 바깥으로 나가고, 매번 같다', async () => {
+  const { streamlines, passBy } = await import('../src/windflow.mjs');
+  const from = { x: 0, y: -1 };
+  const setup = flowSetup([south, north], from, [2, 0]);
+  const a = streamlines([south, north], setup, from, half, () => 5), b = streamlines([south, north], setup, from, half, () => 5);
+  assert.equal(a.length, 5);
+  assert.deepEqual(a, b);
+  for (const line of a) {
+    assert.ok(line.before[0].y < -2.5 && line.after.at(-1).y > 2.5); // 남쪽 바깥 → 북쪽 바깥
+    assert.ok(line.inside.every(inside));
+  }
+  const lee = passBy(north, from); // 북쪽 창 밖을 남→북으로 지나감
+  assert.ok(lee.every(([p, q]) => p.y > 2.5 && q.y > p.y));
+});
