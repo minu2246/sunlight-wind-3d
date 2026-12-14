@@ -1,21 +1,32 @@
-const base = 'https://www.altimetercloud.com/api';
+// AltimeterCloud API는 AWS WAF 봇 검증 때문에 서버 요청에 HTTP 405(Human Verification)를 반환한다(2026-12-14 확인).
+// 대신 키가 필요 없는 OpenStreetMap 서비스(Nominatim, Overpass)를 쓴다.
+const NOMINATIM = 'https://nominatim.openstreetmap.org/search';
+// overpass-api.de는 이 개발 환경 IP를 차단했다(/api/status, 2026-12-14). 공개 인스턴스는 불안정하므로 실서비스 전 자체 Overpass 또는 V-World 같은 키 기반 제공처로 바꿔야 한다.
+const OVERPASS = ['https://maps.mail.ru/osm/tools/overpass/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+const USER_AGENT = 'sunlight-wind-3d/0.1 (https://github.com/minu2246/sunlight-wind-3d)';
 const cache = new Map();
 const LIMIT = 5_000_000;
 
-async function provider(path, key, { fetcher = fetch, ttl = 86_400_000 } = {}) {
+async function provider(urls, key, { fetcher = fetch, ttl = 86_400_000, body } = {}) {
   const entry = cache.get(key);
   if (entry && Date.now() < entry.expires) return entry.value;
-  const response = await fetcher(`${base}${path}`, {
-    headers: { 'User-Agent': 'sunlight-wind-3d/0.1 (https://github.com/minu2246/sunlight-wind-3d)', Accept: 'application/json' },
-    signal: AbortSignal.timeout(15000)
-  });
-  if (!response.ok) throw new Error(response.status === 429 ? '데이터 제공처의 요청 한도에 도달했습니다. 잠시 뒤 다시 시도하세요.' : `데이터 제공처 응답 오류 (${response.status})`);
-  const contentLength = Number(response.headers.get('content-length') || 0);
-  if (contentLength > LIMIT) throw new Error('주변 건물 데이터가 너무 큽니다.');
-  const body = await response.text();
-  if (body.length > LIMIT) throw new Error('주변 건물 데이터가 너무 큽니다.');
-  const value = JSON.parse(body);
-  if (!value.success) throw new Error('장소 데이터를 가져올 수 없습니다.');
+  // 미러를 동시에 요청해 먼저 성공한 JSON을 쓴다(공개 Overpass는 인스턴스별로 502/504가 잦다).
+  const attempt = async (url, retry = true) => {
+    const response = await fetcher(url, {
+      method: body ? 'POST' : 'GET', body,
+      headers: { 'User-Agent': USER_AGENT, Accept: 'application/json', ...(body && { 'Content-Type': 'application/x-www-form-urlencoded' }) },
+      signal: AbortSignal.timeout(45000)
+    });
+    if (retry && [502, 503, 504].includes(response.status)) return attempt(url, false);
+    if (!response.ok) throw new Error(response.status === 429 ? '데이터 제공처의 요청 한도에 도달했습니다. 잠시 뒤 다시 시도하세요.' : `데이터 제공처 응답 오류 (${response.status})`);
+    if (Number(response.headers.get('content-length') || 0) > LIMIT) throw new Error('주변 건물 데이터가 너무 큽니다.');
+    const text = await response.text();
+    if (text.length > LIMIT) throw new Error('주변 건물 데이터가 너무 큽니다.');
+    let value;
+    try { value = JSON.parse(text); } catch { throw new Error('데이터 제공처가 JSON이 아닌 응답을 보냈습니다.'); }
+    return value;
+  };
+  const value = await Promise.any([urls].flat().map(url => attempt(url))).catch(error => { throw error.errors?.[0] ?? error; });
   cache.set(key, { value, expires: Date.now() + ttl });
   return value;
 }
@@ -48,9 +59,10 @@ export async function searchPlaces(query, options = {}) {
     }
     if (looksLikeParcel) throw new Error('일치하는 지번 주소가 없습니다. 시·구를 포함한 주소로 다시 검색하세요.');
   }
-  const data = await provider(`/places/?q=${encodeURIComponent(q)}&limit=5`, `places:${q.toLowerCase()}`, options);
-  return { source: data.source, places: (data.places || []).filter(p => Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lon))).map(p => ({
-    name: p.name, detail: [p.state, p.country].filter(Boolean).join(', '), lat: Number(p.lat), lon: Number(p.lon), type: p.type
+  const data = await provider(`${NOMINATIM}?format=jsonv2&limit=5&accept-language=ko&q=${encodeURIComponent(q)}`, `places:${q.toLowerCase()}`, options);
+  if (!Array.isArray(data)) throw new Error('장소 데이터를 가져올 수 없습니다.');
+  return { source: 'openstreetmap-nominatim', places: data.filter(p => Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lon))).map(p => ({
+    name: p.name || p.display_name, detail: p.display_name, lat: Number(p.lat), lon: Number(p.lon), type: p.type
   })) };
 }
 
@@ -58,7 +70,26 @@ export async function nearbyBuildings(lat, lon, options) {
   if (lat === null || lon === null || lat === '' || lon === '') throw new Error('유효한 위치 좌표가 필요합니다.');
   const latitude = Number(lat), longitude = Number(lon);
   if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) throw new Error('유효한 위치 좌표가 필요합니다.');
-  const data = await provider(`/buildings/?lat=${latitude}&lon=${longitude}&size_km=0.5`, `buildings:${latitude.toFixed(5)}:${longitude.toFixed(5)}`, options);
-  if (!['ok', 'partial'].includes(data.status) || data.buildings?.type !== 'FeatureCollection') throw new Error('이 위치의 건물 데이터가 제공되지 않습니다.');
-  return { geojson: data.buildings, status: data.status, truncated: Boolean(data.truncated), count: data.count, release: data.release };
+  const query = `[out:json][timeout:25];(way["building"](around:300,${latitude},${longitude});relation["building"]["type"="multipolygon"](around:300,${latitude},${longitude}););out tags geom;`;
+  const data = await provider(OVERPASS, `buildings:${latitude.toFixed(5)}:${longitude.toFixed(5)}`, { ...options, body: `data=${encodeURIComponent(query)}` });
+  if (!Array.isArray(data.elements)) throw new Error('이 위치의 건물 데이터가 제공되지 않습니다.');
+  const geojson = overpassToGeojson(data.elements);
+  return { geojson, status: data.remark ? 'partial' : 'ok', truncated: Boolean(data.remark), count: geojson.features.length, release: data.osm3s?.timestamp_osm_base, source: 'openstreetmap-overpass' };
+}
+
+const ring = geometry => (geometry || []).map(point => [point.lon, point.lat]);
+const closed = points => points.length >= 4 && points[0][0] === points.at(-1)[0] && points[0][1] === points.at(-1)[1];
+
+// ponytail: 관계(multipolygon)는 닫힌 outer 멤버만 쓴다. 여러 way로 나뉜 외곽선 이어 붙이기는 필요해지면 추가.
+export function overpassToGeojson(elements) {
+  const features = [];
+  for (const element of elements) {
+    const polygons = element.type === 'way' ? [[ring(element.geometry)]]
+      : (element.members || []).filter(member => member.role === 'outer').map(member => [ring(member.geometry)]);
+    const valid = polygons.filter(([outer]) => closed(outer));
+    if (!valid.length) continue;
+    features.push({ type: 'Feature', id: `${element.type}/${element.id}`, properties: element.tags || {},
+      geometry: valid.length === 1 ? { type: 'Polygon', coordinates: valid[0] } : { type: 'MultiPolygon', coordinates: valid } });
+  }
+  return { type: 'FeatureCollection', features };
 }

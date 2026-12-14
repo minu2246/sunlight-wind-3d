@@ -1,6 +1,6 @@
 import { add, scale, direction, rotate, windowPosition, windowBearing, rectangle, directSunAt, firstBuildingHit, rad } from './geometry.mjs';
 import { solarPosition, dailyIntervals } from './solar.mjs';
-import { normalizeBuildings, geojsonCenter, buildingAtLocation } from './geodata.mjs';
+import { normalizeBuildings, geojsonCenter, pickHomeBuilding } from './geodata.mjs';
 import { fitCamera, drawNeighborhood, pointInPolygon } from './neighborhood3d.mjs';
 import { createRealMap } from './map3d.mjs';
 
@@ -9,6 +9,7 @@ const room = { center: { x: 0, y: 0 }, width: 6, depth: 5, rotation: 0 };
 const site = { latitude: 37.5665, longitude: 126.978 };
 let importedBuildings = null;
 let homeId = null;
+let provisionalId = null; // 주소 건물로 확인되지 않은 자동 선택 건물
 let searchResults = [];
 let requestVersion = 0;
 let realMap = null;
@@ -25,13 +26,12 @@ function selectBuildings(result, label) {
   const selector = $('homeBuilding'); selector.replaceChildren();
   for (const building of importedBuildings) selector.add(new Option(`${building.name} · ${building.height === null ? '높이 미상' : `${building.height.toFixed(1)}m${building.estimated ? ' (추정)' : ''}`}`, building.id));
   selector.disabled = false;
-  const matchedBuilding = buildingAtLocation(importedBuildings);
-  homeId = (matchedBuilding || importedBuildings.reduce((nearest, building) => {
-    const a = buildingCenter(building), b = buildingCenter(nearest);
-    return Math.hypot(a.x, a.y) < Math.hypot(b.x, b.y) ? building : nearest;
-  }, importedBuildings[0])).id;
+  const pick = pickHomeBuilding(importedBuildings);
+  homeId = pick.building.id;
+  provisionalId = pick.provisional ? homeId : null;
   selector.value = homeId;
-  $('dataStatus').textContent = `${matchedBuilding ? '주소 좌표가 포함된 건물을 자동 선택했습니다.' : '주소 좌표가 건물 윤곽 안에 없어 가장 가까운 건물을 임시 선택했습니다. 실제 건물인지 확인하세요.'} ${label}: 건물 ${importedBuildings.length}개 표시 · 높이 미상 ${importedBuildings.filter(b => b.height === null).length}개. 목록에서 실제 집 건물을 선택하세요. ${result.status === 'partial' || result.truncated ? '일부 건물 자료가 누락되었을 수 있습니다.' : ''}`;
+  if (pick.provisional) selector.selectedOptions[0].text += ` · 임시 선택(주소 건물 아님, 약 ${Math.round(pick.distance)}m)`;
+  $('dataStatus').textContent = `${pick.provisional ? `⚠ 주소 좌표를 포함하는 건물 윤곽이 데이터에 없습니다. 약 ${Math.round(pick.distance)}m 떨어진 가장 가까운 건물을 임시 선택했을 뿐 주소의 건물이 아닐 수 있습니다. 지도에서 실제 건물을 직접 선택하세요.` : '주소 좌표가 포함된 건물을 자동 선택했습니다.'} ${label}: 건물 ${importedBuildings.length}개 표시 · 높이 미상 ${importedBuildings.filter(b => b.height === null).length}개. 목록에서 실제 집 건물을 선택하세요. ${result.status === 'partial' || result.truncated ? '일부 건물 자료가 누락되었을 수 있습니다.' : ''}`;
   render();
 }
 async function loadPlace(place) {
@@ -70,7 +70,7 @@ for (const id of fieldIds) {
 }
 $('reset').addEventListener('click', () => {
   settings = { ...defaults };
-  importedBuildings = null; homeId = null;
+  importedBuildings = null; homeId = null; provisionalId = null;
   site.latitude = 37.5665; site.longitude = 126.978;
   $('buildingFile').value = '';
   $('homeBuilding').replaceChildren(new Option('파일을 먼저 불러오세요', ''));
@@ -103,7 +103,7 @@ $('buildingFile').addEventListener('change', async event => {
     render();
   } catch (error) { $('dataStatus').textContent = `불러오기 실패: ${error.message}`; }
 });
-$('homeBuilding').addEventListener('change', event => { homeId = event.target.value; render(); });
+$('homeBuilding').addEventListener('change', event => { homeId = event.target.value; provisionalId = null; render(); });
 $('heightForm').addEventListener('submit', event => {
   event.preventDefault();
   const selected = importedBuildings?.find(building => building.id === homeId);
@@ -166,7 +166,7 @@ function endScenePointer(event) {
   if (!pointer) return;
   if (scenePointers.size === 1 && !pointer.moved && importedBuildings) {
     const hit = [...sceneHitAreas].reverse().find(area => pointInPolygon({ x: event.offsetX, y: event.offsetY }, area.vertices));
-    if (hit) { homeId = hit.id; $('homeBuilding').value = homeId; render(); }
+    if (hit) { homeId = hit.id; provisionalId = null; $('homeBuilding').value = homeId; render(); }
   }
   scenePointers.delete(event.pointerId);
   lastPointerDistance = 0;
@@ -272,7 +272,7 @@ function render(){
   $('bearing').textContent=labelBearing(bearing);$('viewBearing').textContent=labelBearing(bearing);
   $('confirmation').textContent=`이 창문은 ${labelBearing(bearing)}을 향합니다. 지도에서 주황색 화살표 쪽을 확인하세요.`;
   $('status').textContent=judgement.possible === null ? '차폐 미확인' : judgement.possible ? '직사광 가능' : '직사광 차단';$('status').className=`status ${judgement.possible?'yes':''}`;
-  $('resultText').textContent=`${formatMinute(minute)} · ${judgement.reason}`;
+  $('resultText').textContent=`${homeId && homeId === provisionalId ? '⚠ 임시 선택 건물 기준(주소 건물 미확인) · ' : ''}${formatMinute(minute)} · ${judgement.reason}`;
   $('solarText').textContent=`태양 고도 ${sun.altitude.toFixed(1)}° / 방위 ${sun.azimuth.toFixed(1)}°`;
   const uncertain = day.samples.some(sample => sample.unknown);
   $('intervalText').textContent=(intervals.length?intervals.map(i=>`${formatMinute(i.start)}–${formatMinute(i.end)}`).join(' · '):'이 배치에서 예상 구간 없음')+(uncertain?' · 높이 미상 건물 때문에 일부 시간은 판정 불가':'');
@@ -289,7 +289,7 @@ async function initializeRealMap() {
     realMap = await createRealMap({
       container: element,
       onSelect(id) { if (importedBuildings?.some(building => building.id === id)) {
-        homeId = id; $('homeBuilding').value = id; render();
+        homeId = id; provisionalId = null; $('homeBuilding').value = id; render();
       } },
       onStatus(message) { status.textContent = message; }
     });

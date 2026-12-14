@@ -89,3 +89,15 @@ export function buildingAtLocation(buildings, point = { x: 0, y: 0 }) {
     return inside;
   }) || null;
 }
+
+// 주소 좌표(원점)를 포함한 건물이 있으면 확정, 없으면 가장 가까운 건물을 임시(provisional)로 고른다.
+export function pickHomeBuilding(buildings, point = { x: 0, y: 0 }) {
+  const matched = buildingAtLocation(buildings, point);
+  if (matched) return { building: matched, provisional: false, distance: 0 };
+  let best = null, distance = Infinity;
+  for (const building of buildings) {
+    const d = Math.min(...building.footprint.map(v => Math.hypot(v.x - point.x, v.y - point.y)));
+    if (d < distance) { best = building; distance = d; }
+  }
+  return { building: best, provisional: Boolean(best), distance };
+}

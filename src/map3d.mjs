@@ -30,7 +30,9 @@ export function windowLine(room, wall, site) {
 
 export async function createRealMap({ container, onSelect, onStatus }) {
   const maplibregl = await import('https://unpkg.com/maplibre-gl@6.22.0/dist/maplibre-gl.mjs');
-  if (!maplibregl.supported()) throw new Error('이 브라우저에서는 3D 지도용 WebGL을 사용할 수 없습니다.');
+  // maplibre-gl 6에는 supported()가 없어 WebGL 컨텍스트를 직접 확인한다.
+  const canvas = document.createElement('canvas');
+  if (!(canvas.getContext('webgl2') || canvas.getContext('webgl'))) throw new Error('이 브라우저에서는 3D 지도용 WebGL을 사용할 수 없습니다.');
   const map = new maplibregl.Map({
     container, style: 'https://tiles.openfreemap.org/styles/bright',
     center: [126.978, 37.5665], zoom: 16, pitch: 60, bearing: -35,
