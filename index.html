@@ -28,6 +28,12 @@
       <label>창문 카메라 좌우 <output id="cameraText">0°</output><input id="camera" type="range" min="-45" max="45" value="0" /></label>
       <button id="reset" type="button">설정 초기화</button>
     </section>
+    <section class="panel neighborhood-panel">
+      <div class="section-heading"><div><span class="eyebrow">INTERACTIVE 3D · NEIGHBORHOOD</span><h2>02 · 지역 전체 3D</h2></div><button id="sceneReset" type="button">시점 초기화</button></div>
+      <p class="hint">드래그해서 회전하고 휠로 확대하세요. 건물을 클릭하면 내 건물로 선택합니다. 휴대폰에서는 한 손가락 회전, 두 손가락 확대를 사용하세요.</p>
+      <canvas id="neighborhood" aria-label="검색한 지역의 주변 건물 전체를 보여주는 회전 가능한 3D 모형"></canvas>
+      <p class="caption">실제 건물 윤곽 기반 모형 · 회색 건물은 높이 자료가 없어 표시용 14m로 그립니다. 이 임시 높이는 일조 계산에 사용하지 않습니다. 도로와 지형은 실제 데이터가 아닙니다.</p>
+    </section>
     <section class="visuals">
       <div class="panel map-panel"><div class="section-heading"><div><span class="eyebrow">NORTH UP · METRES</span><h2>02 · 건물 위치 확인</h2></div><span class="compass">↑ N</span></div><canvas id="map" aria-label="주변 건물과 방 위치 지도"></canvas><p class="caption">주황색: 창문 방향 · 진한색: 방 · 연한색: 선택한 집 건물</p></div>
       <div class="panel view-panel"><div class="section-heading"><div><span class="eyebrow">WINDOW VIEW · SAME GEOMETRY</span><h2>03 · 창문 밖 미리보기</h2></div><span id="viewBearing"></span></div><canvas id="view" aria-label="선택한 창문에서 보이는 단순 건물 모형"></canvas><p class="caption">건물 윤곽을 단순 입체로 그립니다. 높이가 없는 건물은 임시 3m로 그리며 일조 계산은 불확실하게 표시합니다.</p></div>

@@ -1,6 +1,7 @@
 import { add, scale, direction, rotate, windowPosition, windowBearing, rectangle, directSunAt, firstBuildingHit, rad } from './geometry.mjs';
 import { solarPosition, dailyIntervals } from './solar.mjs';
 import { normalizeBuildings } from './geodata.mjs';
+import { fitCamera, drawNeighborhood, pointInPolygon } from './neighborhood3d.mjs';
 
 const $ = id => document.getElementById(id);
 const room = { center: { x: 0, y: 0 }, width: 6, depth: 5, rotation: 0 };
@@ -16,9 +17,9 @@ async function json(url) {
   return data;
 }
 function selectBuildings(result, label) {
-  const parsed = normalizeBuildings(result.geojson, site, { radius: 250 });
+  const parsed = normalizeBuildings(result.geojson, site, { radius: 400 });
   if (!parsed.buildings.length) throw new Error('이 위치 근처에 표시 가능한 건물이 없습니다. 다른 장소를 선택하세요.');
-  importedBuildings = parsed.buildings.slice(0, 250);
+  importedBuildings = parsed.buildings;
   const selector = $('homeBuilding'); selector.replaceChildren();
   for (const building of importedBuildings) selector.add(new Option(`${building.name} · ${building.height === null ? '높이 미상' : `${building.height.toFixed(1)}m${building.estimated ? ' (추정)' : ''}`}`, building.id));
   selector.disabled = false;
@@ -96,6 +97,68 @@ $('buildingFile').addEventListener('change', async event => {
   } catch (error) { $('dataStatus').textContent = `불러오기 실패: ${error.message}`; }
 });
 $('homeBuilding').addEventListener('change', event => { homeId = event.target.value; render(); });
+
+const sceneView = { azimuth: -35, pitch: 58, zoom: 1, pan: { x: 0, y: 0 } };
+const scenePointers = new Map();
+let sceneHitAreas = [];
+let lastPointerDistance = 0;
+function sceneBuildings() {
+  return importedBuildings || [
+    { id: 'demo-home', footprint: rectangle(0, 0, 15, 13), height: 12, name: '예시 집' },
+    ...buildings()
+  ];
+}
+function renderScene() {
+  const { ctx, width, height } = canvas('neighborhood');
+  const scene = sceneBuildings();
+  const camera = fitCamera(scene, width, height, sceneView);
+  const selected = importedBuildings ? homeId : 'demo-home';
+  sceneHitAreas = drawNeighborhood(ctx, scene, room, windowPosition(room, settings.wall), windowBearing(room, settings.wall), camera, selected);
+}
+const sceneCanvas = $('neighborhood');
+sceneCanvas.addEventListener('pointerdown', event => {
+  sceneCanvas.setPointerCapture(event.pointerId);
+  scenePointers.set(event.pointerId, { x: event.offsetX, y: event.offsetY, startX: event.offsetX, startY: event.offsetY, moved: false });
+  lastPointerDistance = 0;
+});
+sceneCanvas.addEventListener('pointermove', event => {
+  const pointer = scenePointers.get(event.pointerId);
+  if (!pointer) return;
+  const dx = event.offsetX - pointer.x, dy = event.offsetY - pointer.y;
+  if (Math.hypot(event.offsetX - pointer.startX, event.offsetY - pointer.startY) > 5) pointer.moved = true;
+  pointer.x = event.offsetX; pointer.y = event.offsetY;
+  if (scenePointers.size === 1) {
+    sceneView.azimuth = (sceneView.azimuth + dx * .55) % 360;
+    sceneView.pitch = Math.max(20, Math.min(78, sceneView.pitch + dy * .25));
+  } else if (scenePointers.size === 2) {
+    const [a, b] = [...scenePointers.values()];
+    const distance = Math.hypot(a.x - b.x, a.y - b.y);
+    if (lastPointerDistance) sceneView.zoom = Math.max(.6, Math.min(8, sceneView.zoom * distance / lastPointerDistance));
+    lastPointerDistance = distance;
+  }
+  renderScene();
+});
+function endScenePointer(event) {
+  const pointer = scenePointers.get(event.pointerId);
+  if (!pointer) return;
+  if (scenePointers.size === 1 && !pointer.moved && importedBuildings) {
+    const hit = [...sceneHitAreas].reverse().find(area => pointInPolygon({ x: event.offsetX, y: event.offsetY }, area.vertices));
+    if (hit) { homeId = hit.id; $('homeBuilding').value = homeId; render(); }
+  }
+  scenePointers.delete(event.pointerId);
+  lastPointerDistance = 0;
+}
+sceneCanvas.addEventListener('pointerup', endScenePointer);
+sceneCanvas.addEventListener('pointercancel', event => { scenePointers.delete(event.pointerId); lastPointerDistance = 0; });
+sceneCanvas.addEventListener('wheel', event => {
+  event.preventDefault();
+  sceneView.zoom = Math.max(.6, Math.min(8, sceneView.zoom * (event.deltaY < 0 ? 1.12 : 1 / 1.12)));
+  renderScene();
+}, { passive: false });
+$('sceneReset').addEventListener('click', () => {
+  Object.assign(sceneView, { azimuth: -35, pitch: 58, zoom: 1, pan: { x: 0, y: 0 } });
+  renderScene();
+});
 
 function buildingCenter(building) {
   const count = building.footprint.length;
@@ -185,7 +248,7 @@ function render(){
   $('solarText').textContent=`태양 고도 ${sun.altitude.toFixed(1)}° / 방위 ${sun.azimuth.toFixed(1)}°`;
   const uncertain = day.samples.some(sample => sample.unknown);
   $('intervalText').textContent=(intervals.length?intervals.map(i=>`${formatMinute(i.start)}–${formatMinute(i.end)}`).join(' · '):'이 배치에서 예상 구간 없음')+(uncertain?' · 높이 미상 건물 때문에 일부 시간은 판정 불가':'');
-  drawMap(list,bearing,position,sun);drawView(list,bearing,position,floor,Number(settings.camera));
+  renderScene();drawMap(list,bearing,position,sun);drawView(list,bearing,position,floor,Number(settings.camera));
   try{localStorage.setItem('sunlight-demo',JSON.stringify(settings));}catch{}
 }
 window.addEventListener('resize',render);render();
