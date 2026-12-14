@@ -3,7 +3,7 @@ import { solarPosition, dailyIntervals } from './solar.mjs';
 import { normalizeBuildings, estimateMissingHeights, geojsonCenter, pickHomeBuilding, toLocal, wallAnchor } from './geodata.mjs';
 import { fitCamera, drawNeighborhood, pointInPolygon } from './neighborhood3d.mjs';
 import { facadeColor, createRealMap } from './map3d.mjs';
-import { SEASONS, SECTOR_NAMES, windowWind, roomVentilation, windGrade, draftShare } from './wind.mjs';
+import { SEASONS, SECTOR_NAMES, windowWind, roomVentilation, windGrade, draftShare, windPeriod, prevailing } from './wind.mjs';
 
 const $ = id => document.getElementById(id);
 const room = { center: { x: 0, y: 0 }, width: 6, depth: 5, rotation: 0 };
@@ -286,6 +286,18 @@ function drawMap(list, bearing, position, sun) {
   ctx.strokeStyle='#ef873c';ctx.lineWidth=4;ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(end.x,end.y);ctx.stroke();
   ctx.fillStyle='#ef873c';ctx.beginPath();ctx.arc(p.x,p.y,5,0,Math.PI*2);ctx.fill();
   ctx.save();ctx.translate(end.x,end.y);ctx.rotate(rad(bearing));ctx.beginPath();ctx.moveTo(0,-7);ctx.lineTo(6,6);ctx.lineTo(-6,6);ctx.closePath();ctx.fill();ctx.restore();
+  const wind = currentWind();
+  if (wind.top) { // 주풍: 바람이 불어오는 쪽에서 방을 향하는 파란 화살표
+    const from = direction(wind.top.k * 22.5), tail = xy(add(room.center, scale(from, extent * .62 / mapZoom + 6))), head = xy(add(room.center, scale(from, 9)));
+    const ang = Math.atan2(head.y - tail.y, head.x - tail.x);
+    ctx.strokeStyle = 'rgba(47,127,168,.85)'; ctx.fillStyle = 'rgba(47,127,168,.85)'; ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.moveTo(tail.x, tail.y); ctx.lineTo(head.x - Math.cos(ang) * 10, head.y - Math.sin(ang) * 10); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(head.x, head.y); ctx.lineTo(head.x - Math.cos(ang - .45) * 16, head.y - Math.sin(ang - .45) * 16); ctx.lineTo(head.x - Math.cos(ang + .45) * 16, head.y - Math.sin(ang + .45) * 16); ctx.closePath(); ctx.fill();
+    const text = `${wind.label} 주풍 ${SECTOR_NAMES[wind.top.k]}풍 ${Math.round(wind.top.freq * 100)}% · ${wind.top.speed.toFixed(1)}m/s`;
+    ctx.font = 'bold 12px sans-serif'; ctx.textAlign = 'center'; ctx.lineWidth = 3; ctx.strokeStyle = '#fff';
+    const lx = Math.min(width - 90, Math.max(90, tail.x)), ly = Math.min(height - 10, Math.max(16, tail.y + (from.y > 0 ? -12 : 18)));
+    ctx.strokeText(text, lx, ly); ctx.fillStyle = '#245f80'; ctx.fillText(text, lx, ly);
+  }
   if (sun.altitude > 0) { const s = xy(add(room.center,scale(direction(sun.azimuth),Math.min(31,extent*.8)))); ctx.fillStyle='#e8aa43';ctx.beginPath();ctx.arc(s.x,s.y,8,0,Math.PI*2);ctx.fill(); }
 }
 
@@ -422,6 +434,24 @@ function drawRoom3d() {
     const s = surfaces.find(s => s.wall === win.wall); if (near(s)) return;
     const [a, b] = winEnds(win); path(quad(win, a, b)); ctx.strokeStyle = i === settings.selectedWindow ? '#e4783d' : '#173d46'; ctx.lineWidth = 3; ctx.stroke();
   });
+  // 주풍이 창으로 들어오고(바람 받는 창) 나가는(반대쪽 창) 방향. 창 정면과 80° 넘게 비껴가면 그리지 않는다.
+  const wind = currentWind();
+  if (wind.top) {
+    const from = direction(wind.top.k * 22.5 - room.rotation);
+    const arrow = (a, b) => {
+      const [p] = screen([a]), [q] = screen([b]); if (!p || !q) return;
+      const ang = Math.atan2(q.y - p.y, q.x - p.x);
+      ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(q.x, q.y); ctx.lineTo(q.x - Math.cos(ang - .5) * 13, q.y - Math.sin(ang - .5) * 13); ctx.lineTo(q.x - Math.cos(ang + .5) * 13, q.y - Math.sin(ang + .5) * 13); ctx.closePath(); ctx.fill();
+    };
+    ctx.strokeStyle = 'rgba(47,127,168,.9)'; ctx.fillStyle = 'rgba(47,127,168,.9)'; ctx.lineWidth = 3;
+    for (const win of windows) {
+      const n = direction(WALLS[win.wall]), cos = n.x * from.x + n.y * from.y;
+      if (Math.abs(cos) < .17) continue;
+      const c = roomLocal(win, 0), z = win.sill + win.height / 2, at = k => ({ x: c.x + from.x * k, y: c.y + from.y * k, z });
+      for (const dz of [-.25, .25]) { const shift = p => ({ ...p, z: p.z + dz * win.height }); cos > 0 ? arrow(shift(at(2.4)), shift(at(-1.6))) : arrow(shift(at(1.6)), shift(at(-2.4))); }
+    }
+  }
   if (!inside) {
     ctx.setLineDash([5, 5]); ctx.strokeStyle = '#173d4688'; ctx.lineWidth = 1.5;
     for (const s of surfaces.filter(near)) {
@@ -433,6 +463,7 @@ function drawRoom3d() {
   }
   ctx.fillStyle = '#173d46'; ctx.font = 'bold 12px sans-serif'; ctx.textAlign = 'left';
   ctx.fillText(inside ? '방 안 시점 · 드래그: 둘러보기 · 휠: 앞뒤 이동 · 벽 클릭: 창문 추가 · 창문 드래그: 이동' : '위에서 보기 · 안쪽 벽 클릭: 창문 추가 · 창문 드래그: 이동 · 빈 곳 드래그: 회전 · 휠: 확대', 12, 20);
+  if (wind.top) { ctx.fillStyle = '#245f80'; ctx.fillText(`파란 화살표: ${wind.label} 주풍 ${SECTOR_NAMES[wind.top.k]}풍(${Math.round(wind.top.freq * 100)}%)이 창으로 들고 나는 방향 · 05에서 계절·시간대 선택`, 12, 38); }
 }
 // 화면 점에서 쏜 시선이 처음 닿는 안쪽(실선) 벽과 그 위치. offset = 벽을 따라간 거리, z = 바닥에서 높이.
 const snap = v => Math.round(v * 20) / 20; // 5cm 단위
@@ -562,7 +593,7 @@ $('deleteWindow').addEventListener('click', () => {
 function formatMinute(minute){return `${String(Math.floor(minute/60)).padStart(2,'0')}:${String(minute%60).padStart(2,'0')}`;}
 function labelBearing(degrees){const labels=['북','북동','동','남동','남','남서','서','북서'];return `${labels[Math.round(degrees/45)%8]}쪽 · ${Math.round(degrees)}°`;}
 // 05 바람: 계절 바람장미 + 창문별 바람 받는 정도 + 방 맞통풍. windData는 /api/wind의 계절·16방위 요약.
-let windData = null, windSeason = null, windStatus = '장소를 검색하면 그 위치의 최근 5년 바람 자료를 불러옵니다.';
+let windData = null, windSeason = null, windTime = 'all', windStatus = '장소를 검색하면 그 위치의 최근 5년 바람 자료를 불러옵니다.';
 const facing = w => labelBearing(windowBearing(room, w.wall)).replace(' · ', ' ');
 async function loadWind(lat, lon) {
   windData = null; windStatus = '바람 자료를 불러오는 중…';
@@ -574,10 +605,20 @@ async function loadWind(lat, lon) {
   render();
 }
 document.querySelectorAll('#windSeasons button').forEach(button => button.addEventListener('click', () => { windSeason = button.dataset.season; render(); }));
-function drawWind(windows, list, floor) {
+document.querySelectorAll('#windPeriods button').forEach(button => button.addEventListener('click', () => { windTime = button.dataset.period; render(); }));
+const WIND_TIMES = { all: '', day: ' 낮', night: ' 밤' };
+// 고른 계절(기본: 날짜의 계절)·시간대의 요약과 주풍. 02 지도·03 3D·05 패널이 함께 쓴다.
+function currentWind() {
   const month = Number(settings.date.slice(5, 7));
   const id = windSeason ?? SEASONS.find(s => s[2].includes(month))[0];
+  const raw = windData?.seasons.find(s => s.id === id);
+  const season = raw && windPeriod(raw, windTime);
+  return { id, season, top: season && prevailing(season), label: season ? `${season.name}${WIND_TIMES[windTime]}` : '' };
+}
+function drawWind(windows, list, floor) {
+  const { id, season, top, label } = currentWind();
   document.querySelectorAll('#windSeasons button').forEach(b => b.classList.toggle('active', b.dataset.season === id));
+  document.querySelectorAll('#windPeriods button').forEach(b => b.classList.toggle('active', b.dataset.period === windTime));
   const { ctx, width, height } = canvas('windRose');
   const cx = width / 2, cy = height / 2, R = Math.min(width, height) / 2 - 28;
   const at = (bearing, r) => ({ x: cx + r * Math.sin(rad(bearing)), y: cy - r * Math.cos(rad(bearing)) });
@@ -585,7 +626,6 @@ function drawWind(windows, list, floor) {
   for (const f of [1 / 3, 2 / 3, 1]) { ctx.beginPath(); ctx.arc(cx, cy, R * f, 0, Math.PI * 2); ctx.stroke(); }
   ctx.fillStyle = '#62747a'; ctx.font = '700 12px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   [['N', 0], ['E', 90], ['S', 180], ['W', 270]].forEach(([t, b]) => { const p = at(b, R + 15); ctx.fillText(t, p.x, p.y); });
-  const season = windData?.seasons.find(s => s.id === id);
   const body = $('windTable').tBodies[0];
   if (!season) { $('windSummary').textContent = windStatus; body.replaceChildren(); $('windNote').textContent = ''; return; }
   const max = Math.max(...season.sectors.map(s => s.freq)) || 1;
@@ -606,12 +646,11 @@ function drawWind(windows, list, floor) {
   const pct = f => `${Math.round(f * 100)}%`;
   const results = windows.map(w => windowWind({ room, win: w, floor, season, buildings: list }));
   const vent = roomVentilation(results, windows, season);
-  const top = season.sectors.map((s, k) => ({ ...s, k })).sort((a, b) => b.freq - a.freq)[0];
   const ventText = vent.kind === 'opposite' ? `맞통풍 가능: 마주 보는 창으로 바람이 지나는 시간 ${pct(vent.opposite)}${vent.adjacent ? ` (이웃한 벽 창 ${pct(vent.adjacent)} 추가)` : ''}`
     : vent.kind === 'adjacent' ? `맞통풍 보통: 이웃한 벽 창으로 바람이 지나는 시간 ${pct(vent.share)}`
     : vent.kind === 'single' ? '창이 한 벽에만 있어 한쪽 환기(약함). 다른 벽에 창을 추가하면 맞통풍을 볼 수 있습니다'
     : '이 계절 바람으로는 맞통풍이 거의 생기지 않습니다';
-  $('windSummary').textContent = `${season.name} 주풍 ${SECTOR_NAMES[top.k]}풍 ${pct(top.freq)} (평균 ${top.speed.toFixed(1)}m/s) · 무풍 ${pct(season.calm)} · ${ventText}`;
+  $('windSummary').textContent = `${label} 주풍 ${SECTOR_NAMES[top.k]}풍 ${pct(top.freq)} (평균 ${top.speed.toFixed(1)}m/s) · 무풍 ${pct(season.calm)} · ${ventText}`;
   body.replaceChildren(...results.map((r, i) => {
     const w = windows[i], cover = r.main?.cover, row = document.createElement('tr');
     if (i === settings.selectedWindow) row.className = 'selected';

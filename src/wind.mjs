@@ -6,21 +6,30 @@ export const SEASONS = [['spring', '봄', [3, 4, 5]], ['summer', '여름', [6, 7
 export const SECTOR_NAMES = ['북', '북북동', '북동', '동북동', '동', '동남동', '남동', '남남동', '남', '남남서', '남서', '서남서', '서', '서북서', '북서', '북북서'];
 const CALM = 0.5; // m/s 미만은 무풍
 
-export function summarizeWind({ time, wind_speed_10m: speed, wind_direction_10m: direction }) {
-  return SEASONS.map(([id, name, months]) => {
+// 계절마다 전체·낮(06–18시)·밤(18–06시) 세 가지로 요약한다. 시각은 서버가 Asia/Seoul로 받은 현지 시각.
+export function summarizeWind(hourly) {
+  const { time, wind_speed_10m: speed, wind_direction_10m: direction } = hourly;
+  const tally = keep => {
     const sectors = Array.from({ length: 16 }, () => ({ hours: 0, sum: 0 }));
     let hours = 0, calm = 0;
     time.forEach((t, i) => {
-      if (!months.includes(Number(t.slice(5, 7))) || speed[i] == null || direction[i] == null) return;
+      if (!keep(Number(t.slice(5, 7)), Number(t.slice(11, 13))) || speed[i] == null || direction[i] == null) return;
       hours++;
       if (speed[i] < CALM) { calm++; return; }
       const sector = sectors[Math.round(direction[i] / 22.5) % 16];
       sector.hours++; sector.sum += speed[i];
     });
-    return { id, name, hours, calm: hours ? calm / hours : 0,
+    return { hours, calm: hours ? calm / hours : 0,
       sectors: sectors.map(s => ({ freq: hours ? s.hours / hours : 0, speed: s.hours ? s.sum / s.hours : 0 })) };
-  });
+  };
+  return SEASONS.map(([id, name, months]) => ({ id, name, ...tally(m => months.includes(m)),
+    day: tally((m, h) => months.includes(m) && h >= 6 && h < 18), night: tally((m, h) => months.includes(m) && (h < 6 || h >= 18)) }));
 }
+
+// 계절 요약에서 낮/밤 하나를 고른다(period: all | day | night).
+export const windPeriod = (season, period) => period === 'all' || !season[period] ? season : { id: season.id, name: season.name, ...season[period] };
+// 가장 자주 부는 방위 k(0 = 북, 22.5° 간격).
+export const prevailing = season => season.sectors.map((s, k) => ({ ...s, k })).sort((a, b) => b.freq - a.freq)[0];
 
 // 10m 풍속을 창 높이로 환산(도시 지역 멱법칙 지수 0.25, 최소 2m).
 export const windAtHeight = (v10, z) => v10 * (Math.max(2, z) / 10) ** 0.25;

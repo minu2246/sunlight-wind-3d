@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { summarizeWind, windAtHeight, shelter, windowWind, roomVentilation } from '../src/wind.mjs';
+import { summarizeWind, windPeriod, prevailing, windAtHeight, shelter, windowWind, roomVentilation } from '../src/wind.mjs';
 
 const room = { center: { x: 0, y: 0 }, width: 6, depth: 5, rotation: 0 };
 const win = (wall, extra = {}) => ({ wall, offset: 0, width: 1.8, height: 1.2, sill: .9, ...extra });
@@ -15,6 +15,10 @@ test('시간별 바람을 계절·16방위 빈도와 평균 풍속으로 요약�
   assert.equal(summer.sectors[10].speed, 4);
   assert.equal(summer.sectors[4].freq, .25); // 동
   assert.equal(spring.sectors[0].freq, 1);
+  assert.equal(summer.day.hours, 0); // 00~03시뿐이라 낮은 없음
+  assert.equal(windPeriod(summer, 'night').sectors[10].freq, .5);
+  assert.equal(windPeriod(summer, 'night').name, '여름');
+  assert.equal(prevailing(summer).k, 10);
 });
 
 test('창 높이 풍속, 바람 받는 면과 앞 건물 바람 그늘을 반영한다', () => {
