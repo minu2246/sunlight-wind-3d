@@ -80,6 +80,25 @@ export function floorPatch(a, b, sill, top, sunAzimuth, altitude) {
   return [at(a, sill), at(b, sill), at(b, top), at(a, top)];
 }
 
+// 3D 점들을 빛 방향 light로 평면(axis = value)까지 밀어 그 평면에 맺히는 모양을 구한다. 빛이 평면 반대쪽으로 가면 null.
+export function projectAlong(points, light, axis, value) {
+  if (Math.abs(light[axis]) < 1e-9) return null;
+  const ts = points.map(p => (value - p[axis]) / light[axis]);
+  if (ts.some(t => t <= 1e-6)) return null;
+  return points.map((p, i) => ({ x: p.x + light.x * ts[i], y: p.y + light.y * ts[i], z: p.z + light.z * ts[i] }));
+}
+
+// 상자 모양 방(가로 halfX·세로 halfY 반폭, 바닥 z=0) 안에서 점 p를 지난 빛이 처음 닿는 바닥/벽 지점.
+export function exitPoint(p, light, halfX, halfY) {
+  const ts = [
+    light.x ? ((light.x > 0 ? halfX : -halfX) - p.x) / light.x : Infinity,
+    light.y ? ((light.y > 0 ? halfY : -halfY) - p.y) / light.y : Infinity,
+    light.z < 0 ? -p.z / light.z : Infinity
+  ].filter(t => t > 1e-6);
+  const t = Math.min(...ts);
+  return { x: p.x + light.x * t, y: p.y + light.y * t, z: p.z + light.z * t };
+}
+
 export function rectangle(cx, cy, width, depth) {
   return [
     { x: cx - width / 2, y: cy - depth / 2 }, { x: cx + width / 2, y: cy - depth / 2 },

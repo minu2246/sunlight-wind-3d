@@ -1,4 +1,4 @@
-import { add, scale, direction, rotate, windowPosition, windowBearing, rectangle, directSunAt, firstBuildingHit, rad, floorPatch } from './geometry.mjs';
+import { add, scale, direction, rotate, windowPosition, windowBearing, rectangle, directSunAt, firstBuildingHit, rad, floorPatch, projectAlong, exitPoint } from './geometry.mjs';
 import { solarPosition, dailyIntervals } from './solar.mjs';
 import { normalizeBuildings, geojsonCenter, pickHomeBuilding, toLocal, wallAnchor } from './geodata.mjs';
 import { fitCamera, drawNeighborhood, pointInPolygon } from './neighborhood3d.mjs';
@@ -279,6 +279,82 @@ function drawMap(list, bearing, position, sun) {
 const STRIPS = 8; // ponytail: 창문을 폭 방향 8조각으로 나눠 조각마다 차폐를 본다. 더 촘촘한 그림자가 필요하면 늘린다.
 let roomTransform = null, dragWindow = null;
 const roomLocal = (w, along) => windowPosition({ ...room, center: { x: 0, y: 0 }, rotation: 0 }, w.wall, w.offset + along);
+// 창문을 폭 방향으로 나눈 조각 중 지금 해가 드는 조각들(방 기준 좌표의 양 끝 a, b).
+function litStrips(windows, list, sun, floor) {
+  const strips = [];
+  if (sun.altitude <= 0) return strips;
+  windows.forEach((win, index) => {
+    const strip = win.width / STRIPS;
+    for (let i = 0; i < STRIPS; i++) {
+      const mid = -win.width / 2 + strip * (i + .5);
+      if (directSunAt({ room, wall: win.wall, offset: win.offset + mid, sun, buildings: list, floor, sill: win.sill, windowHeight: win.height }).possible === true)
+        strips.push({ win, index, a: roomLocal(win, mid - strip / 2), b: roomLocal(win, mid + strip / 2) });
+    }
+  });
+  return strips;
+}
+// 3D 방 시점: 방 밖 위에서 내려다보며, 카메라 쪽 벽은 점선으로만 그려 안이 보이게 한다(인형집 단면).
+const ROOM_HEIGHT = 2.8, roomCam = { yaw: 200, pitch: 40, dist: 12 };
+let lastRoom = null;
+function drawRoom3d() {
+  if (!lastRoom) return;
+  const { windows, strips, sun } = lastRoom;
+  const { ctx, width, height } = canvas('room3d');
+  const W = room.width / 2, D = room.depth / 2, H = ROOM_HEIGHT;
+  const yaw = rad(roomCam.yaw), pitch = rad(roomCam.pitch);
+  const eye = { x: roomCam.dist * Math.sin(yaw) * Math.cos(pitch), y: roomCam.dist * Math.cos(yaw) * Math.cos(pitch), z: 1 + roomCam.dist * Math.sin(pitch) };
+  const len = Math.hypot(eye.x, eye.y, eye.z - 1), f = { x: -eye.x / len, y: -eye.y / len, z: (1 - eye.z) / len };
+  const rl = Math.hypot(f.y, f.x), r = { x: f.y / rl, y: -f.x / rl, z: 0 }, u = { x: r.y * f.z - r.z * f.y, y: r.z * f.x - r.x * f.z, z: r.x * f.y - r.y * f.x };
+  const focal = Math.min(width, height) * 1.25, dot3 = (a, b) => a.x * b.x + a.y * b.y + a.z * b.z;
+  const P = p => { const d = { x: p.x - eye.x, y: p.y - eye.y, z: p.z - eye.z }, z = dot3(d, f); return { x: width / 2 + dot3(d, r) / z * focal, y: height / 2 - dot3(d, u) / z * focal }; };
+  const path = (pts, begin = true) => { if (begin) ctx.beginPath(); pts.forEach((p, i) => { const q = P(p); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); }); ctx.closePath(); };
+  const quad = (win, a, b) => [{ ...a, z: win.sill }, { ...b, z: win.sill }, { ...b, z: win.sill + win.height }, { ...a, z: win.sill + win.height }];
+  const winEnds = win => [roomLocal(win, -win.width / 2), roomLocal(win, win.width / 2)];
+  const az = rad(sun.azimuth - room.rotation), el = rad(sun.altitude);
+  const light = { x: -Math.sin(az) * Math.cos(el), y: -Math.cos(az) * Math.cos(el), z: -Math.sin(el) };
+  const sky = ctx.createLinearGradient(0, 0, 0, height); sky.addColorStop(0, '#dfeaf0'); sky.addColorStop(1, '#f5f5ee'); ctx.fillStyle = sky; ctx.fillRect(0, 0, width, height);
+  const surfaces = [
+    { axis: 'z', value: 0, fill: '#cdb393', pts: [{ x: -W, y: -D, z: 0 }, { x: W, y: -D, z: 0 }, { x: W, y: D, z: 0 }, { x: -W, y: D, z: 0 }] },
+    { wall: 'north', axis: 'y', value: D, half: D, n: { x: 0, y: 1 }, pts: [{ x: -W, y: D, z: 0 }, { x: W, y: D, z: 0 }, { x: W, y: D, z: H }, { x: -W, y: D, z: H }] },
+    { wall: 'south', axis: 'y', value: -D, half: D, n: { x: 0, y: -1 }, pts: [{ x: -W, y: -D, z: 0 }, { x: W, y: -D, z: 0 }, { x: W, y: -D, z: H }, { x: -W, y: -D, z: H }] },
+    { wall: 'east', axis: 'x', value: W, half: W, n: { x: 1, y: 0 }, pts: [{ x: W, y: -D, z: 0 }, { x: W, y: D, z: 0 }, { x: W, y: D, z: H }, { x: W, y: -D, z: H }] },
+    { wall: 'west', axis: 'x', value: -W, half: W, n: { x: -1, y: 0 }, pts: [{ x: -W, y: -D, z: 0 }, { x: -W, y: D, z: 0 }, { x: -W, y: D, z: H }, { x: -W, y: -D, z: H }] }
+  ];
+  const near = s => s.wall && s.n.x * eye.x + s.n.y * eye.y > s.half;
+  for (const s of surfaces.filter(s => !near(s))) {
+    path(s.pts); ctx.fillStyle = s.fill ?? '#efe9de'; ctx.fill(); ctx.strokeStyle = '#c8bca8'; ctx.lineWidth = 1; ctx.stroke();
+    windows.forEach((win, i) => { if (win.wall !== s.wall) return; const [a, b] = winEnds(win); path(quad(win, a, b)); ctx.fillStyle = '#bfe0ec'; ctx.fill(); ctx.strokeStyle = i === settings.selectedWindow ? '#e4783d' : '#173d46'; ctx.lineWidth = 3; ctx.stroke(); });
+    ctx.save(); path(s.pts); ctx.clip(); ctx.beginPath();
+    for (const st of strips) { if (st.win.wall === s.wall) continue; const hit = projectAlong(quad(st.win, st.a, st.b), light, s.axis, s.value); if (hit) path(hit, false); }
+    ctx.fillStyle = 'rgba(255,190,70,.7)'; ctx.fill(); ctx.restore();
+  }
+  // 빛줄기: 창문 조각의 윗변·아랫변에서 처음 닿는 바닥/벽까지 옅게 칠한다.
+  ctx.beginPath();
+  for (const st of strips) for (const z of [st.win.sill, st.win.sill + st.win.height]) {
+    const a = { ...st.a, z }, b = { ...st.b, z };
+    path([a, b, exitPoint(b, light, W, D), exitPoint(a, light, W, D)], false);
+  }
+  ctx.fillStyle = 'rgba(255,214,120,.28)'; ctx.fill();
+  ctx.setLineDash([5, 5]); ctx.strokeStyle = '#173d4688'; ctx.lineWidth = 1.5;
+  for (const s of surfaces.filter(near)) {
+    path(s.pts); ctx.stroke();
+    windows.forEach((win, i) => { if (win.wall !== s.wall) return; const [a, b] = winEnds(win); path(quad(win, a, b)); ctx.strokeStyle = i === settings.selectedWindow ? '#e4783d' : '#173d4688'; ctx.stroke(); });
+  }
+  ctx.setLineDash([]);
+  if (sun.altitude > 0) { const s = P({ x: -light.x * 6, y: -light.y * 6, z: 1 - light.z * 6 }); ctx.fillStyle = '#e8aa43'; ctx.beginPath(); ctx.arc(s.x, s.y, 9, 0, Math.PI * 2); ctx.fill(); }
+  ctx.fillStyle = '#173d46'; ctx.font = 'bold 12px sans-serif'; ctx.textAlign = 'left'; ctx.fillText('3D · 드래그로 회전 · 휠로 확대/축소', 12, 20);
+}
+const room3d = $('room3d');
+let room3dDrag = null;
+room3d.addEventListener('pointerdown', event => { room3dDrag = { x: event.clientX, y: event.clientY }; room3d.setPointerCapture(event.pointerId); });
+room3d.addEventListener('pointermove', event => {
+  if (!room3dDrag) return;
+  roomCam.yaw -= (event.clientX - room3dDrag.x) * .5;
+  roomCam.pitch = Math.max(10, Math.min(85, roomCam.pitch + (event.clientY - room3dDrag.y) * .3));
+  room3dDrag = { x: event.clientX, y: event.clientY }; drawRoom3d();
+});
+room3d.addEventListener('pointerup', () => { room3dDrag = null; });
+room3d.addEventListener('wheel', event => { event.preventDefault(); roomCam.dist = Math.max(6, Math.min(25, roomCam.dist * (event.deltaY > 0 ? 1.1 : 1 / 1.1))); drawRoom3d(); }, { passive: false });
 function drawRoom(list, sun, floor) {
   const { ctx, width, height } = canvas('room');
   const unit = Math.min(width / (room.width + 3), height / (room.depth + 2));
@@ -287,24 +363,18 @@ function drawRoom(list, sun, floor) {
   const tl = xy({ x: -room.width / 2, y: room.depth / 2 }), w = room.width * unit, h = room.depth * unit;
   ctx.fillStyle = '#f5f5ee'; ctx.fillRect(0, 0, width, height);
   ctx.fillStyle = '#e8e1d4'; ctx.fillRect(tl.x, tl.y, w, h);
-  const windows = settings.windows.map(fitWindow);
-  let litWindows = 0;
-  if (sun.altitude > 0) {
+  const windows = settings.windows.map(fitWindow), strips = litStrips(windows, list, sun, floor);
+  const litWindows = new Set(strips.map(s => s.index)).size;
+  if (strips.length) {
     ctx.save(); ctx.beginPath(); ctx.rect(tl.x, tl.y, w, h); ctx.clip(); ctx.beginPath();
-    for (const win of windows) {
-      const strip = win.width / STRIPS; let lit = false;
-      for (let i = 0; i < STRIPS; i++) {
-        const mid = -win.width / 2 + strip * (i + .5);
-        if (directSunAt({ room, wall: win.wall, offset: win.offset + mid, sun, buildings: list, floor, sill: win.sill, windowHeight: win.height }).possible !== true) continue;
-        lit = true;
-        floorPatch(roomLocal(win, mid - strip / 2), roomLocal(win, mid + strip / 2), win.sill, win.sill + win.height, sun.azimuth - room.rotation, sun.altitude)
-          .forEach((p, j) => { const q = xy(p); j ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); });
-        ctx.closePath();
-      }
-      if (lit) litWindows++;
+    for (const { win, a, b } of strips) {
+      floorPatch(a, b, win.sill, win.sill + win.height, sun.azimuth - room.rotation, sun.altitude)
+        .forEach((p, j) => { const q = xy(p); j ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); });
+      ctx.closePath();
     }
     ctx.fillStyle = 'rgba(244,184,72,.6)'; ctx.fill(); ctx.restore();
   }
+  lastRoom = { windows, strips, sun }; drawRoom3d();
   ctx.strokeStyle = '#173d46'; ctx.lineWidth = 6; ctx.strokeRect(tl.x, tl.y, w, h);
   windows.forEach((win, i) => {
     const a = xy(roomLocal(win, -win.width / 2)), b = xy(roomLocal(win, win.width / 2));

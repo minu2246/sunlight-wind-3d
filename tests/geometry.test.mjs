@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { windowBearing, directSunAt, rectangle, firstBuildingHit, floorPatch } from '../src/geometry.mjs';
+import { windowBearing, directSunAt, rectangle, firstBuildingHit, floorPatch, projectAlong, exitPoint } from '../src/geometry.mjs';
 import { solarPosition } from '../src/solar.mjs';
 
 const room = { center: { x: 0, y: 0 }, width: 4, depth: 4, rotation: 0 };
@@ -51,6 +51,16 @@ test('창문 위치(offset)를 옮기면 그 위치에서 차폐를 본다', () 
 test('바닥 햇빛 영역은 창 높이만큼 방 안쪽으로 밀린다', () => {
   const patch = floorPatch({ x: -1, y: -2.5 }, { x: 1, y: -2.5 }, 0.9, 2.1, 180, 45);
   assert.deepEqual(patch.map(p => [Math.round(p.x * 100) / 100, Math.round(p.y * 100) / 100]), [[-1, -1.6], [1, -1.6], [1, -0.4], [-1, -0.4]]);
+});
+
+test('빛은 처음 닿는 바닥이나 맞은편 벽에 맺힌다', () => {
+  const low = { x: 0, y: 0.7071, z: -0.7071 }; // 남쪽에서 45° 높이로 북쪽을 향하는 빛
+  const floorHit = exitPoint({ x: 0, y: -2.5, z: 1 }, low, 3, 2.5);
+  assert.deepEqual([floorHit.y, floorHit.z].map(v => Math.round(v * 100) / 100 + 0), [-1.5, 0]);
+  const flat = { x: 0, y: 0.9848, z: -0.1736 }; // 10° 높이: 바닥보다 북쪽 벽에 먼저 닿는다
+  assert.equal(Math.round(exitPoint({ x: 0, y: -2.5, z: 2 }, flat, 3, 2.5).y * 100) / 100, 2.5);
+  assert.equal(projectAlong([{ x: 0, y: -2.5, z: 1 }], low, 'y', -2.5), null);
+  assert.equal(Math.round(projectAlong([{ x: 0, y: -2.5, z: 1 }], low, 'z', 0)[0].y * 100) / 100, -1.5);
 });
 
 test('높이 없는 가림 건물은 직사광 가능으로 단정하지 않는다', () => {
