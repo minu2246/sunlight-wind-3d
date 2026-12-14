@@ -101,3 +101,21 @@ export function pickHomeBuilding(buildings, point = { x: 0, y: 0 }, pnu = null) 
   }
   return { building: best, provisional: Boolean(best), distance };
 }
+
+// 클릭 지점에서 가장 가까운 외벽 위의 점과, 그 벽이 건물 바깥을 향하는 방위각(북 0°, 동 90°).
+export function wallAnchor(footprint, point) {
+  let best = null;
+  for (let i = 0; i < footprint.length; i++) {
+    const a = footprint[i], b = footprint[(i + 1) % footprint.length];
+    const ex = b.x - a.x, ey = b.y - a.y, length = Math.hypot(ex, ey);
+    if (length < 1e-6) continue;
+    const t = Math.max(0, Math.min(1, ((point.x - a.x) * ex + (point.y - a.y) * ey) / length ** 2));
+    const q = { x: a.x + ex * t, y: a.y + ey * t }, distance = Math.hypot(point.x - q.x, point.y - q.y);
+    if (!best || distance < best.distance) best = { point: q, normal: { x: ey / length, y: -ex / length }, distance };
+  }
+  if (!best) return null;
+  const probe = { x: best.point.x + best.normal.x * .3, y: best.point.y + best.normal.y * .3 };
+  if (buildingAtLocation([{ footprint }], probe)) best.normal = { x: -best.normal.x, y: -best.normal.y };
+  const bearing = (Math.atan2(best.normal.x, best.normal.y) * 180 / Math.PI + 360) % 360;
+  return { point: best.point, bearing, distance: best.distance };
+}

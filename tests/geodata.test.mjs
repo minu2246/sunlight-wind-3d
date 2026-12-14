@@ -61,3 +61,23 @@ test('주소 점을 포함하는 건물만 자동 선택한다', () => {
   assert.equal(buildingAtLocation(buildings)?.id, 'target');
   assert.equal(buildingAtLocation(buildings, {x:5,y:5}), null);
 });
+
+test('클릭 지점에서 가장 가까운 외벽과 바깥 방위를 찾고 방을 그 벽 안쪽에 붙인다', async () => {
+  const { wallAnchor } = await import('../src/geodata.mjs');
+  const { windowPosition, windowBearing, direction, add, scale } = await import('../src/geometry.mjs');
+  // 10 × 10 건물, 시계 반대/시계 방향 모두 같은 결과여야 한다.
+  const ccw = [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }];
+  for (const footprint of [ccw, [...ccw].reverse()]) {
+    const east = wallAnchor(footprint, { x: 9, y: 4 });
+    assert.deepEqual(east.point, { x: 10, y: 4 });
+    assert.ok(Math.abs(east.bearing - 90) < 1e-9);
+    assert.ok(Math.abs(wallAnchor(footprint, { x: 5, y: -3 }).bearing - 180) < 1e-9);
+  }
+  const anchor = wallAnchor(ccw, { x: 3, y: 12 }); // 북쪽 벽 바깥 클릭
+  const room = { width: 6, depth: 5, rotation: ((anchor.bearing - 180 + 540) % 360) - 180,
+    center: add(anchor.point, scale(direction(anchor.bearing), -2.5)) };
+  const position = windowPosition(room, 'south');
+  assert.ok(Math.abs(position.x - 3) < 1e-9 && Math.abs(position.y - 10) < 1e-9);
+  assert.ok(Math.abs(windowBearing(room, 'south') % 360) < 1e-9);
+  assert.ok(room.center.y < 10); // 방은 건물 안쪽
+});

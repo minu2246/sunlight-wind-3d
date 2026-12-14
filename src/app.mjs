@@ -1,6 +1,6 @@
 import { add, scale, direction, rotate, windowPosition, windowBearing, rectangle, directSunAt, firstBuildingHit, rad } from './geometry.mjs';
 import { solarPosition, dailyIntervals } from './solar.mjs';
-import { normalizeBuildings, geojsonCenter, pickHomeBuilding } from './geodata.mjs';
+import { normalizeBuildings, geojsonCenter, pickHomeBuilding, toLocal, wallAnchor } from './geodata.mjs';
 import { fitCamera, drawNeighborhood, pointInPolygon } from './neighborhood3d.mjs';
 import { createRealMap } from './map3d.mjs';
 
@@ -10,6 +10,8 @@ const site = { latitude: 37.5665, longitude: 126.978 };
 let importedBuildings = null;
 let homeId = null;
 let provisionalId = null; // 주소 건물로 확인되지 않은 자동 선택 건물
+let roomAnchor = null; // 클릭한 외벽 안쪽에 붙인 방 중심. 없으면 건물 중심에 임시 배치
+let mapTransform = null; // 2D 위치도 화면 좌표 → 지역 좌표 변환용
 let searchResults = [];
 let requestVersion = 0;
 let realMap = null;
@@ -26,6 +28,7 @@ function selectBuildings(result, label, pnu) {
   const selector = $('homeBuilding'); selector.replaceChildren();
   for (const building of importedBuildings) selector.add(new Option(`${building.name} · ${building.height === null ? '높이 미상' : `${building.height.toFixed(1)}m${building.estimated ? ' (추정)' : ''}`}`, building.id));
   selector.disabled = false;
+  roomAnchor = null;
   const pick = pickHomeBuilding(importedBuildings, undefined, pnu);
   homeId = pick.building.id;
   provisionalId = pick.provisional ? homeId : null;
@@ -66,11 +69,11 @@ try { settings = { ...defaults, ...JSON.parse(localStorage.getItem('sunlight-dem
 const fieldIds = ['wall', 'rotation', 'floor', 'height', 'minute', 'camera', 'date'];
 for (const id of fieldIds) {
   $(id).value = settings[id];
-  $(id).addEventListener('input', () => { settings[id] = $(id).value; render(); });
+  $(id).addEventListener('input', () => { settings[id] = $(id).value; if (id === 'wall' || id === 'rotation') roomAnchor = null; render(); });
 }
 $('reset').addEventListener('click', () => {
   settings = { ...defaults };
-  importedBuildings = null; homeId = null; provisionalId = null;
+  importedBuildings = null; homeId = null; provisionalId = null; roomAnchor = null;
   site.latitude = 37.5665; site.longitude = 126.978;
   $('buildingFile').value = '';
   $('homeBuilding').replaceChildren(new Option('파일을 먼저 불러오세요', ''));
@@ -94,6 +97,7 @@ $('buildingFile').addEventListener('change', async event => {
     const selector = $('homeBuilding'); selector.replaceChildren();
     for (const building of importedBuildings) selector.add(new Option(`${building.name} · ${building.height === null ? '높이 미상' : `${building.height.toFixed(1)}m${building.estimated ? ' (층수 추정)' : ''}`}`, building.id));
     selector.disabled = false;
+    roomAnchor = null;
     homeId = importedBuildings.reduce((nearest, building) => {
       const center = buildingCenter(building);
       return Math.hypot(center.x, center.y) < Math.hypot(buildingCenter(nearest).x, buildingCenter(nearest).y) ? building : nearest;
@@ -103,7 +107,23 @@ $('buildingFile').addEventListener('change', async event => {
     render();
   } catch (error) { $('dataStatus').textContent = `불러오기 실패: ${error.message}`; }
 });
-$('homeBuilding').addEventListener('change', event => { homeId = event.target.value; provisionalId = null; render(); });
+$('homeBuilding').addEventListener('change', event => { homeId = event.target.value; provisionalId = null; roomAnchor = null; render(); });
+// 선택 건물에서 클릭 지점과 가장 가까운 외벽에 창문을 두고, 방을 그 벽 안쪽에 붙인다(창문 = 방의 '남쪽' 벽, 회전으로 방향 맞춤).
+function placeWindowAt(point) {
+  const home = importedBuildings?.find(building => building.id === homeId);
+  const anchor = home && wallAnchor(home.footprint, point);
+  if (!anchor) return;
+  settings.wall = 'south'; $('wall').value = 'south';
+  settings.rotation = Math.round(((anchor.bearing - 180 + 540) % 360) - 180); $('rotation').value = settings.rotation;
+  roomAnchor = add(anchor.point, scale(direction(anchor.bearing), -room.depth / 2));
+  $('dataStatus').textContent = `${home.name} 외벽에 창문을 배치했습니다 · 바깥 방향 ${labelBearing(anchor.bearing)}. 다른 외벽을 클릭하면 옮겨집니다.`;
+  render();
+}
+$('map').addEventListener('click', event => {
+  if (!mapTransform || !importedBuildings) return;
+  const { unit, width, height, center } = mapTransform;
+  placeWindowAt({ x: center.x + (event.offsetX - width / 2) / unit, y: center.y - (event.offsetY - height / 2) / unit });
+});
 $('heightForm').addEventListener('submit', event => {
   event.preventDefault();
   const selected = importedBuildings?.find(building => building.id === homeId);
@@ -166,7 +186,7 @@ function endScenePointer(event) {
   if (!pointer) return;
   if (scenePointers.size === 1 && !pointer.moved && importedBuildings) {
     const hit = [...sceneHitAreas].reverse().find(area => pointInPolygon({ x: event.offsetX, y: event.offsetY }, area.vertices));
-    if (hit) { homeId = hit.id; provisionalId = null; $('homeBuilding').value = homeId; render(); }
+    if (hit) { homeId = hit.id; provisionalId = null; roomAnchor = null; $('homeBuilding').value = homeId; render(); }
   }
   scenePointers.delete(event.pointerId);
   lastPointerDistance = 0;
@@ -211,7 +231,9 @@ function drawMap(list, bearing, position, sun) {
   const home = importedBuildings?.find(building => building.id === homeId);
   const all = home ? [...list, home] : list;
   const extent = Math.max(37.5, ...all.flatMap(building => building.footprint.map(point => Math.max(Math.abs(point.x - room.center.x), Math.abs(point.y - room.center.y)) + 10)));
-  const unit = Math.min(width, height) / (2 * extent), xy = p => ({ x: width / 2 + (p.x - room.center.x) * unit, y: height / 2 - (p.y - room.center.y) * unit });
+  const unit = Math.min(width, height) / (2 * extent);
+  mapTransform = { unit, width, height, center: { ...room.center } };
+  const xy = p => ({ x: width / 2 + (p.x - room.center.x) * unit, y: height / 2 - (p.y - room.center.y) * unit });
   ctx.fillStyle = '#eef0ea'; ctx.fillRect(0, 0, width, height);
   ctx.strokeStyle = '#d9e2db'; ctx.lineWidth = 1;
   for (let m = -Math.ceil(extent / 10) * 10; m <= Math.ceil(extent / 10) * 10; m += 10) {
@@ -257,7 +279,7 @@ function formatMinute(minute){return `${String(Math.floor(minute/60)).padStart(2
 function labelBearing(degrees){const labels=['북','북동','동','남동','남','남서','서','북서'];return `${labels[Math.round(degrees/45)%8]}쪽 · ${Math.round(degrees)}°`;}
 function render(){
   room.rotation=Number(settings.rotation);
-  room.center = importedBuildings ? buildingCenter(importedBuildings.find(building => building.id === homeId)) : { x: 0, y: 0 };
+  room.center = roomAnchor ?? (importedBuildings ? buildingCenter(importedBuildings.find(building => building.id === homeId)) : { x: 0, y: 0 });
   const selectedBuilding = importedBuildings?.find(building => building.id === homeId);
   $('buildingHeight').disabled = !selectedBuilding;
   $('saveHeight').disabled = !selectedBuilding;
@@ -288,9 +310,14 @@ async function initializeRealMap() {
   try {
     realMap = await createRealMap({
       container: element,
-      onSelect(id) { if (importedBuildings?.some(building => building.id === id)) {
-        homeId = id; provisionalId = null; $('homeBuilding').value = id; render();
-      } },
+      onSelect(id, lngLat) {
+        if (id === homeId && lngLat) { placeWindowAt(toLocal(lngLat, site)); return; }
+        if (importedBuildings?.some(building => building.id === id)) {
+          homeId = id; provisionalId = null; roomAnchor = null; $('homeBuilding').value = id;
+          $('dataStatus').textContent = `${$('homeBuilding').selectedOptions[0]?.text ?? '건물'} 선택 · 같은 건물을 다시 클릭하면 클릭한 외벽에 창문을 배치합니다.`;
+          render();
+        }
+      },
       onStatus(message) { status.textContent = message; }
     });
     $('neighborhood').closest('.neighborhood-panel').classList.add('real-map-ready');

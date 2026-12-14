@@ -39,7 +39,7 @@
       <p class="caption">OpenFreeMap/OpenStreetMap 지도. 검색 후 3D 건물은 일조 계산에 쓰는 윤곽과 동일합니다. 회색 건물은 높이 자료가 없어 표시용 14m로 보이며, 이 높이는 일조 계산에 사용하지 않습니다. 건물 사진과 정밀 지형은 제공하지 않습니다.</p>
     </section>
     <section class="visuals">
-      <div class="panel map-panel"><div class="section-heading"><div><span class="eyebrow">NORTH UP · METRES</span><h2>02 · 건물 위치 확인</h2></div><span class="compass">↑ N</span></div><canvas id="map" aria-label="주변 건물과 방 위치 지도"></canvas><p class="caption">주황색: 창문 방향 · 진한색: 방 · 연한색: 선택한 집 건물</p></div>
+      <div class="panel map-panel"><div class="section-heading"><div><span class="eyebrow">NORTH UP · METRES</span><h2>02 · 건물 위치 확인</h2></div><span class="compass">↑ N</span></div><canvas id="map" aria-label="주변 건물과 방 위치 지도"></canvas><p class="caption">주황색: 창문 방향 · 진한색: 방 · 연한색: 선택한 집 건물 · 클릭하면 가장 가까운 외벽에 창문 배치</p></div>
       <div class="panel view-panel"><div class="section-heading"><div><span class="eyebrow">WINDOW VIEW · SAME GEOMETRY</span><h2>03 · 창문 밖 미리보기</h2></div><span id="viewBearing"></span></div><canvas id="view" aria-label="선택한 창문에서 보이는 단순 건물 모형"></canvas><p class="caption">건물 윤곽을 단순 입체로 그립니다. 높이가 없는 건물은 임시 3m로 그리며 일조 계산은 불확실하게 표시합니다.</p></div>
     </section>
     <section class="panel result"><div><span class="eyebrow">CLEAR SKY · DIRECT SUN</span><h2>04 · 직사광 가능성</h2><p id="resultText"></p><p class="hint">창문 중심 한 점으로 계산하는 초기 모델입니다. 구름, 창문 전체 면적, 실제 실내 구조는 반영하지 않습니다.</p></div><div><strong id="status" class="status"></strong><p id="solarText"></p></div><div class="intervals"><h3>하루 중 가능 시간</h3><p id="intervalText"></p><small>5분 간격 단순 모형 결과 · 현장 측정값이 아닙니다</small></div></section>

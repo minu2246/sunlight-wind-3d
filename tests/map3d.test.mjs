@@ -21,6 +21,7 @@ test('같은 건물 윤곽을 실제 지도에 올리고 높이 미상은 표시
   assert.equal(result.features[0].properties.displayHeight, 14);
   assert.equal(result.features[0].properties.heightUnknown, true);
   assert.equal(result.features[0].properties.selected, true);
+  assert.equal(result.features[0].properties.id, 'home'); // promoteId로 클릭 선택에 쓰인다
   assert.deepEqual(result.features[0].geometry.coordinates[0][0], result.features[0].geometry.coordinates[0].at(-1));
   assert.equal(building.height, null);
 });

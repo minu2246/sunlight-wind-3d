@@ -12,7 +12,7 @@ export function mapBuildingData(buildings, site, homeId) {
   return { type: 'FeatureCollection', features: buildings.map(building => ({
     type: 'Feature', id: building.id,
     properties: {
-      name: building.name, selected: building.id === homeId,
+      id: building.id, name: building.name, selected: building.id === homeId,
       heightUnknown: building.height === null,
       displayHeight: building.height ?? 14
     },
@@ -55,7 +55,8 @@ export async function createRealMap({ container, onSelect, onStatus }) {
       'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0],
       'fill-extrusion-opacity': .86
     } }, label);
-  map.addSource('analysis-buildings', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+  // 문자열 id("way/1:0:0" 등)는 GeoJSON feature id로 쓰이지 않으므로 속성 id를 승격한다.
+  map.addSource('analysis-buildings', { type: 'geojson', promoteId: 'id', data: { type: 'FeatureCollection', features: [] } });
   map.addLayer({ id: 'analysis-buildings-3d', source: 'analysis-buildings', type: 'fill-extrusion', minzoom: 13,
     paint: {
       'fill-extrusion-color': ['case', ['get', 'selected'], '#e4783d', ['get', 'heightUnknown'], '#b8b6a7', '#497f82'],
@@ -67,11 +68,11 @@ export async function createRealMap({ container, onSelect, onStatus }) {
   } });
   map.on('click', 'analysis-buildings-3d', event => {
     const id = event.features?.[0]?.id;
-    if (id !== undefined) onSelect(String(id));
+    if (id !== undefined) onSelect(String(id), [event.lngLat.lng, event.lngLat.lat]);
   });
   map.on('mouseenter', 'analysis-buildings-3d', () => { map.getCanvas().style.cursor = 'pointer'; });
   map.on('mouseleave', 'analysis-buildings-3d', () => { map.getCanvas().style.cursor = ''; });
-  onStatus('실제 지도 로딩 완료 · 드래그 회전, 마우스 휠 확대, 건물 클릭 선택');
+  onStatus('실제 지도 로딩 완료 · 드래그 회전, 마우스 휠 확대, 건물 클릭 선택 · 선택한 건물을 다시 클릭하면 그 외벽에 창문 배치');
   let lastSite = '';
   let lastBuildings = null;
   let lastHome = null;
