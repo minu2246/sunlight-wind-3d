@@ -63,10 +63,10 @@ $('placeForm').addEventListener('submit', async event => {
   } catch (error) { if (version === requestVersion) $('dataStatus').textContent = `장소 검색 실패: ${error.message}`; }
 });
 $('placeResults').addEventListener('change', event => { const place = searchResults[Number(event.target.value)]; if (place) loadPlace(place); });
-const defaults = { wall: 'south', rotation: 0, floor: 3, height: 16, minute: 720, camera: 0, date: new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' }) };
+const defaults = { wall: 'south', rotation: 0, floor: 3, height: 16, minute: 720, camera: 0, viewBack: 0.4, date: new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' }) };
 let settings;
 try { settings = { ...defaults, ...JSON.parse(localStorage.getItem('sunlight-demo') || '{}') }; } catch { settings = { ...defaults }; }
-const fieldIds = ['wall', 'rotation', 'floor', 'height', 'minute', 'camera', 'date'];
+const fieldIds = ['wall', 'rotation', 'floor', 'height', 'minute', 'camera', 'date', 'viewBack'];
 for (const id of fieldIds) {
   $(id).value = settings[id];
   $(id).addEventListener('input', () => { settings[id] = $(id).value; if (id === 'wall' || id === 'rotation') roomAnchor = null; render(); });
@@ -254,25 +254,46 @@ function drawMap(list, bearing, position, sun) {
   if (sun.altitude > 0) { const s = xy(add(room.center,scale(direction(sun.azimuth),Math.min(31,extent*.8)))); ctx.fillStyle='#e8aa43';ctx.beginPath();ctx.arc(s.x,s.y,8,0,Math.PI*2);ctx.fill(); }
 }
 
-function drawView(list, bearing, position, floor, camera) {
+// 방 안에서 창문을 바라보는 시점. back = 창문에서 방 안쪽으로 물러선 거리(m). 물러설수록 창문이 작아지고 실내 벽이 보인다.
+// 창문 크기·높이는 일조 계산(directSunAt 기본값: 창틀 0.9m, 창 높이 1.2m)과 같게 둔다.
+const WINDOW_WIDTH = 1.8, SILL = .9, WINDOW_HEIGHT = 1.2;
+function drawView(list, bearing, position, floor, camera, back) {
   const { ctx, width, height } = canvas('view');
-  const horizon = height * .55, focal = width * .9, eye = (floor - 1) * 2.8 + 1.5;
-  const sky = ctx.createLinearGradient(0,0,0,horizon);sky.addColorStop(0,'#aed2df');sky.addColorStop(1,'#eef3ec');ctx.fillStyle=sky;ctx.fillRect(0,0,width,horizon);
-  ctx.fillStyle='#9db0a4';ctx.fillRect(0,horizon,width,height-horizon);
-  const dir=direction(bearing + camera), right={x:dir.y,y:-dir.x};
-  const project=(p,z)=>{const d={x:p.x-position.x,y:p.y-position.y},forward=d.x*dir.x+d.y*dir.y,lateral=d.x*right.x+d.y*right.y;if(forward<.5)return null;return {x:width/2+lateral/forward*focal,y:horizon-(z-eye)/forward*focal,d:forward};};
-  const sorted=[...list].sort((a,b)=>{const center=v=>v.footprint.reduce((s,p)=>s+Math.hypot(p.x-position.x,p.y-position.y),0)/v.footprint.length;return center(b)-center(a)});
-  for(const b of sorted){
-    const pts=b.footprint.map(p=>({bottom:project(p,0),top:project(p,b.height ?? 3)}));
-    for(let i=0;i<pts.length;i++){
-      const a=pts[i],next=pts[(i+1)%pts.length];if(!a.top||!next.top)continue;
-      ctx.beginPath();ctx.moveTo(a.bottom.x,a.bottom.y);ctx.lineTo(next.bottom.x,next.bottom.y);ctx.lineTo(next.top.x,next.top.y);ctx.lineTo(a.top.x,a.top.y);ctx.closePath();ctx.fillStyle=b.color;ctx.fill();ctx.strokeStyle='#e2edec';ctx.lineWidth=1;ctx.stroke();
+  const horizon = height * .55, focal = width * .9, base = (floor - 1) * 2.8, eye = base + 1.5;
+  const normal = direction(bearing), origin = add(position, scale(normal, -back));
+  const dir = direction(bearing + camera), right = { x: dir.y, y: -dir.x };
+  const project = (p, z, near = .5) => { const d = { x: p.x - origin.x, y: p.y - origin.y }, forward = d.x * dir.x + d.y * dir.y, lateral = d.x * right.x + d.y * right.y; if (forward < near) return null; return { x: width / 2 + lateral / forward * focal, y: horizon - (z - eye) / forward * focal, d: forward }; };
+  // 실내: 창문이 있는 벽과 바닥
+  ctx.fillStyle = '#e8e1d4'; ctx.fillRect(0, 0, width, height);
+  const floorY = horizon + (eye - base) / back * focal / Math.max(.2, Math.cos(rad(camera)));
+  if (floorY < height) { ctx.fillStyle = '#b79a78'; ctx.fillRect(0, floorY, width, height - floorY); }
+  // 창문 개구부(벽 위의 실제 위치)를 투영해 그 안에만 바깥 풍경을 그린다.
+  const along = { x: normal.y, y: -normal.x }, half = WINDOW_WIDTH / 2;
+  const opening = [[-half, SILL], [half, SILL], [half, SILL + WINDOW_HEIGHT], [-half, SILL + WINDOW_HEIGHT]]
+    .map(([offset, z]) => project(add(position, scale(along, offset)), base + z, .01));
+  // ponytail: 창문 모서리 하나라도 시야 뒤로 가면(카메라를 크게 돌린 경우) 바깥 풍경을 생략한다.
+  if (opening.every(Boolean)) {
+    ctx.save();
+    ctx.beginPath(); opening.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)); ctx.closePath(); ctx.clip();
+    const sky = ctx.createLinearGradient(0, 0, 0, horizon); sky.addColorStop(0, '#aed2df'); sky.addColorStop(1, '#eef3ec'); ctx.fillStyle = sky; ctx.fillRect(0, 0, width, horizon);
+    ctx.fillStyle = '#9db0a4'; ctx.fillRect(0, horizon, width, height - horizon);
+    const sorted = [...list].sort((a, b) => { const center = v => v.footprint.reduce((sum, p) => sum + Math.hypot(p.x - origin.x, p.y - origin.y), 0) / v.footprint.length; return center(b) - center(a); });
+    for (const building of sorted) {
+      const pts = building.footprint.map(p => ({ bottom: project(p, 0), top: project(p, building.height ?? 3) }));
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i], next = pts[(i + 1) % pts.length]; if (!a.top || !next.top) continue;
+        ctx.beginPath(); ctx.moveTo(a.bottom.x, a.bottom.y); ctx.lineTo(next.bottom.x, next.bottom.y); ctx.lineTo(next.top.x, next.top.y); ctx.lineTo(a.top.x, a.top.y); ctx.closePath(); ctx.fillStyle = building.color; ctx.fill(); ctx.strokeStyle = '#e2edec'; ctx.lineWidth = 1; ctx.stroke();
+      }
+      const top = pts.map(p => p.top); if (top.every(Boolean)) { ctx.beginPath(); top.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)); ctx.closePath(); ctx.fillStyle = '#d3ddcf'; ctx.fill(); ctx.stroke(); }
     }
-    const top=pts.map(p=>p.top);if(top.every(Boolean)){ctx.beginPath();top.forEach((p,i)=>i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y));ctx.closePath();ctx.fillStyle='#d3ddcf';ctx.fill();ctx.stroke();}
+    ctx.restore();
+    // 창틀과 창턱
+    ctx.beginPath(); opening.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)); ctx.closePath();
+    ctx.strokeStyle = '#173d46'; ctx.lineWidth = Math.min(14, Math.max(3, 0.05 / back * focal)); ctx.stroke();
+    const mid = [project(add(position, scale(along, 0)), base + SILL, .01), project(add(position, scale(along, 0)), base + SILL + WINDOW_HEIGHT, .01)];
+    if (mid.every(Boolean)) { ctx.lineWidth = Math.min(6, Math.max(2, 0.02 / back * focal)); ctx.beginPath(); ctx.moveTo(mid[0].x, mid[0].y); ctx.lineTo(mid[1].x, mid[1].y); ctx.stroke(); }
   }
-  // This decorative frame does not enter the ray calculation.
-  ctx.fillStyle='#173d46';const frame=Math.max(12,width*.055);ctx.fillRect(0,0,width,frame);ctx.fillRect(0,height-frame,width,frame);ctx.fillRect(0,0,frame,height);ctx.fillRect(width-frame,0,frame,height);
-  ctx.fillStyle='#fff';ctx.font='bold 12px sans-serif';ctx.fillText('실내 창문 시점 · 좌우/높이 개략 비교',frame+12,frame+22);
+  ctx.fillStyle = '#173d46'; ctx.font = 'bold 12px sans-serif'; ctx.fillText(`실내 시점 · 창문에서 ${back.toFixed(1)}m · 휠로 물러서기/다가가기`, 14, 22);
 }
 
 function formatMinute(minute){return `${String(Math.floor(minute/60)).padStart(2,'0')}:${String(minute%60).padStart(2,'0')}`;}
@@ -290,7 +311,7 @@ function render(){
   const judgement=directSunAt({room,wall,sun,buildings:list,floor});
   const day=dailyIntervals({date:settings.date,...site,evaluate:s=>directSunAt({room,wall,sun:s,buildings:list,floor})});
   const intervals=day.intervals;
-  $('rotationText').textContent=`${settings.rotation}°`;$('floorText').textContent=`${floor}층`;$('heightText').textContent=`${settings.height}m`;$('timeText').textContent=formatMinute(minute);$('cameraText').textContent=`${settings.camera}°`;
+  $('rotationText').textContent=`${settings.rotation}°`;$('floorText').textContent=`${floor}층`;$('heightText').textContent=`${settings.height}m`;$('timeText').textContent=formatMinute(minute);$('cameraText').textContent=`${settings.camera}°`;$('viewBackText').textContent=`${Number(settings.viewBack).toFixed(1)}m`;
   $('bearing').textContent=labelBearing(bearing);$('viewBearing').textContent=labelBearing(bearing);
   $('confirmation').textContent=`이 창문은 ${labelBearing(bearing)}을 향합니다. 지도에서 주황색 화살표 쪽을 확인하세요.`;
   $('status').textContent=judgement.possible === null ? '차폐 미확인' : judgement.possible ? '직사광 가능' : '직사광 차단';$('status').className=`status ${judgement.possible?'yes':''}`;
@@ -300,9 +321,14 @@ function render(){
   $('intervalText').textContent=(intervals.length?intervals.map(i=>`${formatMinute(i.start)}–${formatMinute(i.end)}`).join(' · '):'이 배치에서 예상 구간 없음')+(uncertain?' · 높이 미상 건물 때문에 일부 시간은 판정 불가':'');
   renderScene();
   realMap?.sync({ buildings: importedBuildings, site, homeId, room, wall });
-  drawMap(list,bearing,position,sun);drawView(list,bearing,position,floor,Number(settings.camera));
+  drawMap(list,bearing,position,sun);drawView(list,bearing,position,floor,Number(settings.camera),Number(settings.viewBack));
   try{localStorage.setItem('sunlight-demo',JSON.stringify(settings));}catch{}
 }
+$('view').addEventListener('wheel', event => {
+  event.preventDefault();
+  settings.viewBack = Math.max(.3, Math.min(4, Number(settings.viewBack) + (event.deltaY > 0 ? .2 : -.2))).toFixed(1);
+  $('viewBack').value = settings.viewBack; render();
+}, { passive: false });
 window.addEventListener('resize',render);render();
 async function initializeRealMap() {
   const element = $('realMap'), status = $('realMapStatus');
