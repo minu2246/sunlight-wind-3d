@@ -1,6 +1,6 @@
 import { add, scale, direction, rotate, windowPosition, windowBearing, rectangle, directSunAt, firstBuildingHit, rad } from './geometry.mjs';
 import { solarPosition, dailyIntervals } from './solar.mjs';
-import { normalizeBuildings } from './geodata.mjs';
+import { normalizeBuildings, geojsonCenter } from './geodata.mjs';
 import { fitCamera, drawNeighborhood, pointInPolygon } from './neighborhood3d.mjs';
 import { createRealMap } from './map3d.mjs';
 
@@ -83,8 +83,11 @@ $('buildingFile').addEventListener('change', async event => {
   if (!file) return;
   try {
     if (file.size > 5_000_000) throw new Error('5MB 이하의 파일을 선택하세요.');
-    const result = normalizeBuildings(JSON.parse(await file.text()), site, { radius: 250 });
-    if (!result.buildings.length) throw new Error('서울시청 기준 250m 안에 읽을 수 있는 건물 도형이 없습니다. WGS84 좌표를 확인하세요.');
+    const geojson = JSON.parse(await file.text());
+    const center = geojsonCenter(geojson);
+    const result = normalizeBuildings(geojson, center, { radius: 500 });
+    if (!result.buildings.length) throw new Error('파일 중심에서 500m 안에 읽을 수 있는 건물 도형이 없습니다. WGS84 좌표를 확인하세요.');
+    site.latitude = center.latitude; site.longitude = center.longitude;
     if (result.buildings.length > 250) throw new Error('현재 검증 화면은 건물 250개까지만 처리합니다. 범위를 줄인 파일을 선택하세요.');
     importedBuildings = result.buildings;
     const selector = $('homeBuilding'); selector.replaceChildren();
