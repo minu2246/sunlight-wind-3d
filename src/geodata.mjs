@@ -78,6 +78,24 @@ export function normalizeBuildings(geojson, site, { floorHeight = 2.8, radius = 
   return { buildings, warnings };
 }
 
+// 높이 자료가 없는 건물(건축물대장에 기록이 없는 경비실·창고 등)의 높이를 추정한다. 바닥 50m² 미만은 1층 부속 건물(3m),
+// 그 밖은 반경 60m 안 높이가 알려진 건물의 중앙값(없으면 전체 중앙값). estimated로 표시해 사용자가 고칠 수 있게 둔다.
+// ponytail: 용도·구조 정보가 없어 이웃 중앙값에 기댄다. 아파트 단지 안 상가처럼 주변과 높이가 크게 다르면 틀린다.
+export function estimateMissingHeights(buildings) {
+  const center = b => ({ x: b.footprint.reduce((s, p) => s + p.x, 0) / b.footprint.length, y: b.footprint.reduce((s, p) => s + p.y, 0) / b.footprint.length });
+  const area = b => Math.abs(b.footprint.reduce((s, p, i) => { const q = b.footprint[(i + 1) % b.footprint.length]; return s + p.x * q.y - q.x * p.y; }, 0) / 2);
+  const median = list => { const v = list.map(b => b.height).sort((a, c) => a - c); return v.length ? v[v.length >> 1] : null; };
+  const known = buildings.filter(b => b.height !== null && b.height !== undefined);
+  const all = median(known);
+  return buildings.map(b => {
+    if (b.height !== null && b.height !== undefined) return b;
+    if (area(b) < 50) return { ...b, height: 3, heightSource: 'small', estimated: true };
+    const c = center(b);
+    const near = median(known.filter(k => { const d = center(k); return Math.hypot(d.x - c.x, d.y - c.y) <= 60; })) ?? all;
+    return near === null ? b : { ...b, height: near, heightSource: 'nearby', estimated: true };
+  });
+}
+
 export function buildingAtLocation(buildings, point = { x: 0, y: 0 }) {
   return buildings.find(building => {
     const polygon = building.footprint;

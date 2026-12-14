@@ -1,6 +1,6 @@
 import { WALLS, add, scale, direction, rotate, windowPosition, windowBearing, rectangle, directSunAt, firstBuildingHit, rad, floorPatch, projectAlong, exitPoint } from './geometry.mjs';
 import { solarPosition, dailyIntervals } from './solar.mjs';
-import { normalizeBuildings, geojsonCenter, pickHomeBuilding, toLocal, wallAnchor } from './geodata.mjs';
+import { normalizeBuildings, estimateMissingHeights, geojsonCenter, pickHomeBuilding, toLocal, wallAnchor } from './geodata.mjs';
 import { fitCamera, drawNeighborhood, pointInPolygon } from './neighborhood3d.mjs';
 import { facadeColor, createRealMap } from './map3d.mjs';
 
@@ -22,13 +22,15 @@ async function json(url) {
   if (!response.ok) throw new Error(data.error || '데이터를 가져오지 못했습니다.');
   return data;
 }
+const HEIGHT_NOTES = { levels: ' (층수 추정)', nearby: ' (주변 건물로 추정)', small: ' (소형 부속 건물 추정 3m)' };
+const heightNote = b => b.height === null ? '높이 미상' : `${b.height.toFixed(1)}m${b.estimated ? HEIGHT_NOTES[b.heightSource] ?? ' (추정)' : ''}`;
 function selectBuildings(result, label, pnu) {
   const parsed = normalizeBuildings(result.geojson, site, { radius: 400 });
   if (!parsed.buildings.length) throw new Error('이 위치 근처에 표시 가능한 건물이 없습니다. 다른 장소를 선택하세요.');
-  importedBuildings = parsed.buildings;
+  importedBuildings = estimateMissingHeights(parsed.buildings);
   terrain = result.terrain || null;
   const selector = $('homeBuilding'); selector.replaceChildren();
-  for (const building of importedBuildings) selector.add(new Option(`${building.name} · ${building.height === null ? '높이 미상' : `${building.height.toFixed(1)}m${building.estimated ? ' (추정)' : ''}`}`, building.id));
+  for (const building of importedBuildings) selector.add(new Option(`${building.name} · ${heightNote(building)}`, building.id));
   selector.disabled = false;
   roomAnchor = null;
   const pick = pickHomeBuilding(importedBuildings, undefined, pnu);
@@ -36,7 +38,7 @@ function selectBuildings(result, label, pnu) {
   provisionalId = pick.provisional ? homeId : null;
   selector.value = homeId;
   if (pick.provisional) selector.selectedOptions[0].text += ` · 임시 선택(주소 건물 아님, 약 ${Math.round(pick.distance)}m)`;
-  $('dataStatus').textContent = `${pick.provisional ? `⚠ 주소 좌표를 포함하는 건물 윤곽이 데이터에 없습니다. 약 ${Math.round(pick.distance)}m 떨어진 가장 가까운 건물을 임시 선택했을 뿐 주소의 건물이 아닐 수 있습니다. 지도에서 실제 건물을 직접 선택하세요.` : '주소 좌표 또는 지번(필지)에 해당하는 건물을 자동 선택했습니다.'} ${label}: 건물 ${importedBuildings.length}개 표시 · 높이 미상 ${importedBuildings.filter(b => b.height === null).length}개. 목록에서 실제 집 건물을 선택하세요. ${terrain ? `지형 반영(주소 지반고 ${Math.round(terrain.ground)}m, 건물 바닥 높이 차 ${Math.round(Math.min(...importedBuildings.map(b => b.base)))}~+${Math.round(Math.max(...importedBuildings.map(b => b.base)))}m). ` : `⚠ 지형 고도를 받지 못해 평지로 계산합니다${result.terrainError ? ` (${result.terrainError})` : ''}. `}${result.status === 'partial' || result.truncated ? '일부 건물 자료가 누락되었을 수 있습니다.' : ''}`;
+  $('dataStatus').textContent = `${pick.provisional ? `⚠ 주소 좌표를 포함하는 건물 윤곽이 데이터에 없습니다. 약 ${Math.round(pick.distance)}m 떨어진 가장 가까운 건물을 임시 선택했을 뿐 주소의 건물이 아닐 수 있습니다. 지도에서 실제 건물을 직접 선택하세요.` : '주소 좌표 또는 지번(필지)에 해당하는 건물을 자동 선택했습니다.'} ${label}: 건물 ${importedBuildings.length}개 표시 · 높이 미상 ${importedBuildings.filter(b => b.height === null).length}개 · 대장 기록 없어 추정 ${importedBuildings.filter(b => ['nearby', 'small'].includes(b.heightSource)).length}개. 목록에서 실제 집 건물을 선택하세요. ${terrain ? `지형 반영(주소 지반고 ${Math.round(terrain.ground)}m, 건물 바닥 높이 차 ${Math.round(Math.min(...importedBuildings.map(b => b.base)))}~+${Math.round(Math.max(...importedBuildings.map(b => b.base)))}m). ` : `⚠ 지형 고도를 받지 못해 평지로 계산합니다${result.terrainError ? ` (${result.terrainError})` : ''}. `}${result.status === 'partial' || result.truncated ? '일부 건물 자료가 누락되었을 수 있습니다.' : ''}`;
   render();
 }
 async function loadPlace(place) {
@@ -115,9 +117,9 @@ $('buildingFile').addEventListener('change', async event => {
     if (!result.buildings.length) throw new Error('파일 중심에서 500m 안에 읽을 수 있는 건물 도형이 없습니다. WGS84 좌표를 확인하세요.');
     site.latitude = center.latitude; site.longitude = center.longitude; terrain = null;
     if (result.buildings.length > 250) throw new Error('현재 검증 화면은 건물 250개까지만 처리합니다. 범위를 줄인 파일을 선택하세요.');
-    importedBuildings = result.buildings;
+    importedBuildings = estimateMissingHeights(result.buildings);
     const selector = $('homeBuilding'); selector.replaceChildren();
-    for (const building of importedBuildings) selector.add(new Option(`${building.name} · ${building.height === null ? '높이 미상' : `${building.height.toFixed(1)}m${building.estimated ? ' (층수 추정)' : ''}`}`, building.id));
+    for (const building of importedBuildings) selector.add(new Option(`${building.name} · ${heightNote(building)}`, building.id));
     selector.disabled = false;
     roomAnchor = null;
     homeId = importedBuildings.reduce((nearest, building) => {

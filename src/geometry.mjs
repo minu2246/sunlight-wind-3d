@@ -75,7 +75,7 @@ function sunFrom(origin, height, sun, buildings) {
   for (const hit of candidates) {
     if (hit.building.height === null || hit.building.height === undefined) { unknown ??= hit; continue; }
     if ((hit.building.base || 0) + hit.building.height >= height + hit.distance * Math.tan(rad(sun.altitude))) {
-      return { possible: false, reason: `${hit.building.name} 차폐`, hit };
+      return { possible: false, reason: `${hit.building.name} 차폐${hit.building.estimated ? ` (추정 높이 ${hit.building.height.toFixed(1)}m)` : ""}`, hit };
     }
   }
   if (unknown) return { possible: null, reason: `${unknown.building.name} 높이 미상`, hit: unknown };

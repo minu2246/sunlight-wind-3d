@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { toLocal, normalizeBuildings, buildingHeight, geojsonCenter, buildingAtLocation } from '../src/geodata.mjs';
+import { toLocal, normalizeBuildings, buildingHeight, geojsonCenter, buildingAtLocation, estimateMissingHeights } from '../src/geodata.mjs';
 
 const site = { latitude: 37.5665, longitude: 126.978 };
 const square = (lon, lat) => [[lon, lat], [lon + .0001, lat], [lon + .0001, lat + .0001], [lon, lat + .0001], [lon, lat]];
@@ -80,4 +80,15 @@ test('클릭 지점에서 가장 가까운 외벽과 바깥 방위를 찾고 방
   assert.ok(Math.abs(position.x - 3) < 1e-9 && Math.abs(position.y - 10) < 1e-9);
   assert.ok(Math.abs(windowBearing(room, 'south') % 360) < 1e-9);
   assert.ok(room.center.y < 10); // 방은 건물 안쪽
+});
+
+test('높이 자료가 없는 건물은 소형이면 3m, 아니면 주변 건물 중앙값으로 추정한다', () => {
+  const box = (x, y, w) => [{ x, y }, { x: x + w, y }, { x: x + w, y: y + w }, { x, y: y + w }];
+  const b = (id, x, w, height) => ({ id, footprint: box(x, 0, w), height, heightSource: height === null ? 'unknown' : 'height', estimated: false });
+  const result = estimateMissingHeights([b('a', 0, 10, 12), b('b', 20, 10, 15), b('c', 40, 10, 30), b('shed', 30, 5, null), b('big', 25, 15, null), b('far', 500, 15, null)]);
+  const by = Object.fromEntries(result.map(x => [x.id, x]));
+  assert.equal(by.a.height, 12);
+  assert.deepEqual([by.shed.height, by.shed.heightSource, by.shed.estimated], [3, 'small', true]);
+  assert.deepEqual([by.big.height, by.big.heightSource], [15, 'nearby']); // 60m 안 12·15·30의 중앙값
+  assert.equal(by.far.height, 15); // 주변에 없으면 전체 중앙값
 });
