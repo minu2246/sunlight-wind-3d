@@ -64,10 +64,10 @@ $('placeForm').addEventListener('submit', async event => {
   } catch (error) { if (version === requestVersion) $('dataStatus').textContent = `장소 검색 실패: ${error.message}`; }
 });
 $('placeResults').addEventListener('change', event => { const place = searchResults[Number(event.target.value)]; if (place) loadPlace(place); });
-const defaults = { wall: 'south', rotation: 0, floor: 3, height: 16, minute: 720, camera: 0, viewBack: 0.4, date: new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' }) };
+const defaults = { wall: 'south', rotation: 0, floor: 3, height: 16, minute: 720, camera: 0, viewBack: 0.4, winWidth: 1.8, winHeight: 1.2, winSill: 0.9, date: new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' }) };
 let settings;
 try { settings = { ...defaults, ...JSON.parse(localStorage.getItem('sunlight-demo') || '{}') }; } catch { settings = { ...defaults }; }
-const fieldIds = ['wall', 'rotation', 'floor', 'height', 'minute', 'camera', 'date', 'viewBack'];
+const fieldIds = ['wall', 'rotation', 'floor', 'height', 'minute', 'camera', 'date', 'viewBack', 'winWidth', 'winHeight', 'winSill'];
 for (const id of fieldIds) {
   $(id).value = settings[id];
   $(id).addEventListener('input', () => { settings[id] = $(id).value; if (id === 'wall' || id === 'rotation') roomAnchor = null; render(); });
@@ -256,9 +256,15 @@ function drawMap(list, bearing, position, sun) {
 }
 
 // 방 안에서 창문을 바라보는 시점. back = 창문에서 방 안쪽으로 물러선 거리(m). 물러설수록 창문이 작아지고 실내 벽이 보인다.
-// 창문 크기·높이는 일조 계산(directSunAt 기본값: 창틀 0.9m, 창 높이 1.2m)과 같게 둔다.
-const WINDOW_WIDTH = 1.8, SILL = .9, WINDOW_HEIGHT = 1.2;
-function drawView(list, bearing, position, floor, camera, back) {
+// 사용자가 입력한 창문 크기(m). 같은 값을 일조 계산(창문 중심 높이)과 창밖 장면에 쓴다.
+// 방 폭(6m)과 층고(2.8m)를 넘지 않게 제한한다.
+function windowSize() {
+  const value = (key, min, max, fallback) => { const n = Number(settings[key]); return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback; };
+  const width = value('winWidth', .3, room.width, 1.8), sill = value('winSill', 0, 2.5, .9);
+  return { width, sill, height: Math.min(value('winHeight', .3, 2.8, 1.2), 2.8 - sill) };
+}
+function drawView(list, bearing, position, floor, camera, back, win) {
+  const SILL = win.sill, WINDOW_HEIGHT = win.height, WINDOW_WIDTH = win.width;
   const { ctx, width, height } = canvas('view');
   const horizon = height * .55, focal = width * .9, base = (floor - 1) * 2.8, eye = base + 1.5;
   const normal = direction(bearing), origin = add(position, scale(normal, -back));
@@ -309,8 +315,9 @@ function render(){
   const floor=Number(settings.floor), wall=settings.wall, bearing=windowBearing(room,wall), position=windowPosition(room,wall), list=buildings();
   const minute=Number(settings.minute), instant=new Date(`${settings.date}T00:00:00+09:00`);instant.setTime(instant.getTime()+minute*60000);
   const sun=solarPosition(instant,site.latitude,site.longitude);
-  const judgement=directSunAt({room,wall,sun,buildings:list,floor});
-  const day=dailyIntervals({date:settings.date,...site,evaluate:s=>directSunAt({room,wall,sun:s,buildings:list,floor})});
+  const win=windowSize();
+  const judgement=directSunAt({room,wall,sun,buildings:list,floor,sill:win.sill,windowHeight:win.height});
+  const day=dailyIntervals({date:settings.date,...site,evaluate:s=>directSunAt({room,wall,sun:s,buildings:list,floor,sill:win.sill,windowHeight:win.height})});
   const intervals=day.intervals;
   $('rotationText').textContent=`${settings.rotation}°`;$('floorText').textContent=`${floor}층`;$('heightText').textContent=`${settings.height}m`;$('timeText').textContent=formatMinute(minute);$('cameraText').textContent=`${settings.camera}°`;$('viewBackText').textContent=`${Number(settings.viewBack).toFixed(1)}m`;
   $('bearing').textContent=labelBearing(bearing);$('viewBearing').textContent=labelBearing(bearing);
@@ -322,7 +329,7 @@ function render(){
   $('intervalText').textContent=(intervals.length?intervals.map(i=>`${formatMinute(i.start)}–${formatMinute(i.end)}`).join(' · '):'이 배치에서 예상 구간 없음')+(uncertain?' · 높이 미상 건물 때문에 일부 시간은 판정 불가':'');
   renderScene();
   realMap?.sync({ buildings: importedBuildings, site, homeId, room, wall });
-  drawMap(list,bearing,position,sun);drawView(list,bearing,position,floor,Number(settings.camera),Number(settings.viewBack));
+  drawMap(list,bearing,position,sun);drawView(list,bearing,position,floor,Number(settings.camera),Number(settings.viewBack),win);
   try{localStorage.setItem('sunlight-demo',JSON.stringify(settings));}catch{}
 }
 $('view').addEventListener('wheel', event => {
