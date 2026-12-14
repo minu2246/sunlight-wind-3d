@@ -1,4 +1,4 @@
-import { add, scale, direction, rotate, windowPosition, windowBearing, rectangle, directSunAt, firstBuildingHit, rad, floorPatch, projectAlong, exitPoint } from './geometry.mjs';
+import { WALLS, add, scale, direction, rotate, windowPosition, windowBearing, rectangle, directSunAt, firstBuildingHit, rad, floorPatch, projectAlong, exitPoint } from './geometry.mjs';
 import { solarPosition, dailyIntervals } from './solar.mjs';
 import { normalizeBuildings, geojsonCenter, pickHomeBuilding, toLocal, wallAnchor } from './geodata.mjs';
 import { fitCamera, drawNeighborhood, pointInPolygon } from './neighborhood3d.mjs';
@@ -64,7 +64,7 @@ $('placeForm').addEventListener('submit', async event => {
   } catch (error) { if (version === requestVersion) $('dataStatus').textContent = `장소 검색 실패: ${error.message}`; }
 });
 $('placeResults').addEventListener('change', event => { const place = searchResults[Number(event.target.value)]; if (place) loadPlace(place); });
-const defaults = { wall: 'south', rotation: 0, floor: 3, height: 16, minute: 720, camera: 0, viewBack: 0.4, winWidth: 1.8, winHeight: 1.2, winSill: 0.9, date: new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' }) };
+const defaults = { wall: 'south', rotation: 0, floor: 3, height: 16, minute: 720, winWidth: 1.8, winHeight: 1.2, winSill: 0.9, date: new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' }) };
 let settings;
 try { settings = { ...defaults, ...JSON.parse(localStorage.getItem('sunlight-demo') || '{}') }; } catch { settings = { ...defaults }; }
 // 방의 창문 목록. 왼쪽 설정의 벽·창문 크기 입력은 선택한 창문을 편집한다.
@@ -87,7 +87,7 @@ function initWindows() {
   selectWindow(Math.min(Number(settings.selectedWindow) || 0, settings.windows.length - 1));
 }
 initWindows();
-const fieldIds = ['wall', 'rotation', 'floor', 'height', 'minute', 'camera', 'date', 'viewBack', 'winWidth', 'winHeight', 'winSill'];
+const fieldIds = ['wall', 'rotation', 'floor', 'height', 'minute', 'date', 'winWidth', 'winHeight', 'winSill'];
 for (const id of fieldIds) {
   $(id).value = settings[id];
   $(id).addEventListener('input', () => { settings[id] = $(id).value; if (['wall', 'winWidth', 'winHeight', 'winSill'].includes(id)) storeSelected(); if (id === 'rotation') roomAnchor = null; render(); });
@@ -294,38 +294,83 @@ function litStrips(windows, list, sun, floor) {
   return strips;
 }
 // 3D 방 시점: 방 밖 위에서 내려다보며, 카메라 쪽 벽은 점선으로만 그려 안이 보이게 한다(인형집 단면).
-const ROOM_HEIGHT = 2.8, roomCam = { yaw: 200, pitch: 40, dist: 12 };
-let lastRoom = null;
+const ROOM_HEIGHT = 2.8;
+// 3D 방 카메라. inside: 방 안 눈높이(1.5m)에서 둘러보기 — 창문 구멍으로 실제 주변 건물이 보인다. 아니면 방 밖 위에서 내려다보는 인형집 단면.
+const roomCam = { inside: true, yaw: 200, pitch: 40, dist: 12, pos: null, look: 0, lookPitch: 5 };
+let lastRoom = null, room3dCamera = null;
+function aimInside() {
+  const w = fitWindow(current()), c = roomLocal(w, 0), n = direction(WALLS[w.wall]);
+  const back = Math.min(2.5, (w.wall === 'north' || w.wall === 'south' ? room.depth : room.width) - .4);
+  roomCam.pos = { x: c.x - n.x * back, y: c.y - n.y * back }; roomCam.look = WALLS[w.wall]; roomCam.lookPitch = 5;
+}
 function drawRoom3d() {
   if (!lastRoom) return;
-  const { windows, strips, sun } = lastRoom;
+  const { windows, strips, sun, list, floor } = lastRoom;
   const { ctx, width, height } = canvas('room3d');
-  const W = room.width / 2, D = room.depth / 2, H = ROOM_HEIGHT;
-  const yaw = rad(roomCam.yaw), pitch = rad(roomCam.pitch);
-  const eye = { x: roomCam.dist * Math.sin(yaw) * Math.cos(pitch), y: roomCam.dist * Math.cos(yaw) * Math.cos(pitch), z: 1 + roomCam.dist * Math.sin(pitch) };
-  const len = Math.hypot(eye.x, eye.y, eye.z - 1), f = { x: -eye.x / len, y: -eye.y / len, z: (1 - eye.z) / len };
+  const W = room.width / 2, D = room.depth / 2, H = ROOM_HEIGHT, inside = roomCam.inside;
+  if (inside && !roomCam.pos) aimInside();
+  let eye, f;
+  if (inside) {
+    const y = rad(roomCam.look), p = rad(roomCam.lookPitch);
+    eye = { x: roomCam.pos.x, y: roomCam.pos.y, z: 1.5 };
+    f = { x: Math.sin(y) * Math.cos(p), y: Math.cos(y) * Math.cos(p), z: Math.sin(p) };
+  } else {
+    const yaw = rad(roomCam.yaw), pitch = rad(roomCam.pitch);
+    eye = { x: roomCam.dist * Math.sin(yaw) * Math.cos(pitch), y: roomCam.dist * Math.cos(yaw) * Math.cos(pitch), z: 1 + roomCam.dist * Math.sin(pitch) };
+    const len = Math.hypot(eye.x, eye.y, eye.z - 1); f = { x: -eye.x / len, y: -eye.y / len, z: (1 - eye.z) / len };
+  }
   const rl = Math.hypot(f.y, f.x), r = { x: f.y / rl, y: -f.x / rl, z: 0 }, u = { x: r.y * f.z - r.z * f.y, y: r.z * f.x - r.x * f.z, z: r.x * f.y - r.y * f.x };
-  const focal = Math.min(width, height) * 1.25, dot3 = (a, b) => a.x * b.x + a.y * b.y + a.z * b.z;
-  const P = p => { const d = { x: p.x - eye.x, y: p.y - eye.y, z: p.z - eye.z }, z = dot3(d, f); return { x: width / 2 + dot3(d, r) / z * focal, y: height / 2 - dot3(d, u) / z * focal }; };
-  const path = (pts, begin = true) => { if (begin) ctx.beginPath(); pts.forEach((p, i) => { const q = P(p); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); }); ctx.closePath(); };
+  const focal = inside ? width * .5 : Math.min(width, height) * 1.25, dot3 = (a, b) => a.x * b.x + a.y * b.y + a.z * b.z;
+  const toCam = p => { const d = { x: p.x - eye.x, y: p.y - eye.y, z: p.z - eye.z }; return { x: dot3(d, r), y: dot3(d, u), z: dot3(d, f) }; };
+  // 카메라 앞(z > NEAR)만 남기도록 다각형을 잘라 화면 좌표로 바꾼다. 방 안 시점에서는 벽이 카메라 뒤로 이어지므로 필요하다.
+  const NEAR = .05;
+  const screen = pts => {
+    const cam = pts.map(toCam), out = [];
+    cam.forEach((a, i) => {
+      const b = cam[(i + 1) % cam.length];
+      if (a.z > NEAR) out.push(a);
+      if (cam.length > 1 && (a.z > NEAR) !== (b.z > NEAR)) { const t = (NEAR - a.z) / (b.z - a.z); out.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: NEAR }); }
+    });
+    return out.map(c => ({ x: width / 2 + c.x / c.z * focal, y: height / 2 - c.y / c.z * focal }));
+  };
+  const path = (pts, begin = true) => { if (begin) ctx.beginPath(); const s = screen(pts); s.forEach((q, i) => i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)); if (s.length) ctx.closePath(); };
   const quad = (win, a, b) => [{ ...a, z: win.sill }, { ...b, z: win.sill }, { ...b, z: win.sill + win.height }, { ...a, z: win.sill + win.height }];
   const winEnds = win => [roomLocal(win, -win.width / 2), roomLocal(win, win.width / 2)];
   const az = rad(sun.azimuth - room.rotation), el = rad(sun.altitude);
   const light = { x: -Math.sin(az) * Math.cos(el), y: -Math.cos(az) * Math.cos(el), z: -Math.sin(el) };
-  const sky = ctx.createLinearGradient(0, 0, 0, height); sky.addColorStop(0, '#dfeaf0'); sky.addColorStop(1, '#f5f5ee'); ctx.fillStyle = sky; ctx.fillRect(0, 0, width, height);
+  const sunDot = () => { if (sun.altitude <= 0) return; const [s] = screen([{ x: eye.x - light.x * 500, y: eye.y - light.y * 500, z: eye.z - light.z * 500 }]); if (s) { ctx.fillStyle = '#f1b544'; ctx.beginPath(); ctx.arc(s.x, s.y, inside ? 16 : 9, 0, Math.PI * 2); ctx.fill(); } };
+  const sky = ctx.createLinearGradient(0, 0, 0, height); sky.addColorStop(0, '#aed2df'); sky.addColorStop(1, '#eef3ec'); ctx.fillStyle = sky; ctx.fillRect(0, 0, width, height);
+  if (inside) {
+    // 창밖: 땅과 주변 건물(실제 좌표를 방 기준으로 변환, 땅은 내 층 바닥보다 (층-1)×2.8m 아래). 먼 건물부터 그린다.
+    const base = (floor - 1) * H;
+    sunDot();
+    path([{ x: -3000, y: -3000, z: -base }, { x: 3000, y: -3000, z: -base }, { x: 3000, y: 3000, z: -base }, { x: -3000, y: 3000, z: -base }]); ctx.fillStyle = '#9db0a4'; ctx.fill();
+    const local = p => rotate({ x: p.x - room.center.x, y: p.y - room.center.y }, -room.rotation);
+    const blocks = list.map(b => ({ b, pts: b.footprint.map(local) })).map(o => ({ ...o, d: o.pts.reduce((s, p) => s + Math.hypot(p.x - eye.x, p.y - eye.y), 0) / o.pts.length })).sort((a, b) => b.d - a.d);
+    ctx.strokeStyle = '#e2edec'; ctx.lineWidth = 1;
+    for (const { b, pts } of blocks) {
+      const top = (b.height ?? 3) - base;
+      ctx.fillStyle = b.color;
+      pts.forEach((p, i) => { const q = pts[(i + 1) % pts.length]; path([{ ...p, z: -base }, { ...q, z: -base }, { ...q, z: top }, { ...p, z: top }]); ctx.fill(); ctx.stroke(); });
+      path(pts.map(p => ({ ...p, z: top }))); ctx.fillStyle = '#d3ddcf'; ctx.fill(); ctx.stroke();
+    }
+  }
   const surfaces = [
     { axis: 'z', value: 0, fill: '#cdb393', pts: [{ x: -W, y: -D, z: 0 }, { x: W, y: -D, z: 0 }, { x: W, y: D, z: 0 }, { x: -W, y: D, z: 0 }] },
+    ...(inside ? [{ axis: 'z', value: H, fill: '#f7f3ec', pts: [{ x: -W, y: -D, z: H }, { x: W, y: -D, z: H }, { x: W, y: D, z: H }, { x: -W, y: D, z: H }] }] : []),
     { wall: 'north', axis: 'y', value: D, half: D, n: { x: 0, y: 1 }, pts: [{ x: -W, y: D, z: 0 }, { x: W, y: D, z: 0 }, { x: W, y: D, z: H }, { x: -W, y: D, z: H }] },
     { wall: 'south', axis: 'y', value: -D, half: D, n: { x: 0, y: -1 }, pts: [{ x: -W, y: -D, z: 0 }, { x: W, y: -D, z: 0 }, { x: W, y: -D, z: H }, { x: -W, y: -D, z: H }] },
     { wall: 'east', axis: 'x', value: W, half: W, n: { x: 1, y: 0 }, pts: [{ x: W, y: -D, z: 0 }, { x: W, y: D, z: 0 }, { x: W, y: D, z: H }, { x: W, y: -D, z: H }] },
     { wall: 'west', axis: 'x', value: -W, half: W, n: { x: -1, y: 0 }, pts: [{ x: -W, y: -D, z: 0 }, { x: -W, y: D, z: 0 }, { x: -W, y: D, z: H }, { x: -W, y: -D, z: H }] }
   ];
-  const near = s => s.wall && s.n.x * eye.x + s.n.y * eye.y > s.half;
+  const near = s => !inside && s.wall && s.n.x * eye.x + s.n.y * eye.y > s.half;
   room3dCamera = { eye, f, r, u, focal, width, height, walls: surfaces.filter(s => s.wall && !near(s)) };
+  // 벽은 창문 자리를 구멍(evenodd)으로 비워 창밖이 보이게 한다.
+  const holed = s => { path(s.pts); for (const win of windows) if (win.wall === s.wall) { const [a, b] = winEnds(win); path(quad(win, a, b), false); } };
   for (const s of surfaces.filter(s => !near(s))) {
-    path(s.pts); ctx.fillStyle = s.fill ?? '#efe9de'; ctx.fill(); ctx.strokeStyle = '#c8bca8'; ctx.lineWidth = 1; ctx.stroke();
-    windows.forEach((win, i) => { if (win.wall !== s.wall) return; const [a, b] = winEnds(win); path(quad(win, a, b)); ctx.fillStyle = '#bfe0ec'; ctx.fill(); ctx.strokeStyle = i === settings.selectedWindow ? '#e4783d' : '#173d46'; ctx.lineWidth = 3; ctx.stroke(); });
-    ctx.save(); path(s.pts); ctx.clip(); ctx.beginPath();
+    holed(s); ctx.fillStyle = s.fill ?? '#efe9de'; ctx.fill('evenodd');
+    path(s.pts); ctx.strokeStyle = '#c8bca8'; ctx.lineWidth = 1; ctx.stroke();
+    ctx.save(); holed(s); ctx.clip('evenodd'); ctx.beginPath();
     for (const st of strips) { if (st.win.wall === s.wall) continue; const hit = projectAlong(quad(st.win, st.a, st.b), light, s.axis, s.value); if (hit) path(hit, false); }
     ctx.fillStyle = 'rgba(255,190,70,.7)'; ctx.fill(); ctx.restore();
   }
@@ -336,17 +381,23 @@ function drawRoom3d() {
     path([a, b, exitPoint(b, light, W, D), exitPoint(a, light, W, D)], false);
   }
   ctx.fillStyle = 'rgba(255,214,120,.28)'; ctx.fill();
-  ctx.setLineDash([5, 5]); ctx.strokeStyle = '#173d4688'; ctx.lineWidth = 1.5;
-  for (const s of surfaces.filter(near)) {
-    path(s.pts); ctx.stroke();
-    windows.forEach((win, i) => { if (win.wall !== s.wall) return; const [a, b] = winEnds(win); path(quad(win, a, b)); ctx.strokeStyle = i === settings.selectedWindow ? '#e4783d' : '#173d4688'; ctx.stroke(); });
+  windows.forEach((win, i) => {
+    const s = surfaces.find(s => s.wall === win.wall); if (near(s)) return;
+    const [a, b] = winEnds(win); path(quad(win, a, b)); ctx.strokeStyle = i === settings.selectedWindow ? '#e4783d' : '#173d46'; ctx.lineWidth = 3; ctx.stroke();
+  });
+  if (!inside) {
+    ctx.setLineDash([5, 5]); ctx.strokeStyle = '#173d4688'; ctx.lineWidth = 1.5;
+    for (const s of surfaces.filter(near)) {
+      path(s.pts); ctx.stroke();
+      windows.forEach((win, i) => { if (win.wall !== s.wall) return; const [a, b] = winEnds(win); path(quad(win, a, b)); ctx.strokeStyle = i === settings.selectedWindow ? '#e4783d' : '#173d4688'; ctx.stroke(); });
+    }
+    ctx.setLineDash([]);
+    sunDot();
   }
-  ctx.setLineDash([]);
-  if (sun.altitude > 0) { const s = P({ x: -light.x * 6, y: -light.y * 6, z: 1 - light.z * 6 }); ctx.fillStyle = '#e8aa43'; ctx.beginPath(); ctx.arc(s.x, s.y, 9, 0, Math.PI * 2); ctx.fill(); }
-  ctx.fillStyle = '#173d46'; ctx.font = 'bold 12px sans-serif'; ctx.textAlign = 'left'; ctx.fillText('3D · 안쪽 벽 클릭: 창문 추가 · 창문 드래그: 이동 · 빈 곳 드래그: 회전 · 휠: 확대', 12, 20);
+  ctx.fillStyle = '#173d46'; ctx.font = 'bold 12px sans-serif'; ctx.textAlign = 'left';
+  ctx.fillText(inside ? '방 안 시점 · 드래그: 둘러보기 · 휠: 앞뒤 이동 · 벽 클릭: 창문 추가 · 창문 드래그: 이동' : '위에서 보기 · 안쪽 벽 클릭: 창문 추가 · 창문 드래그: 이동 · 빈 곳 드래그: 회전 · 휠: 확대', 12, 20);
 }
 // 화면 점에서 쏜 시선이 처음 닿는 안쪽(실선) 벽과 그 위치. offset = 벽을 따라간 거리, z = 바닥에서 높이.
-let room3dCamera = null;
 const snap = v => Math.round(v * 20) / 20; // 5cm 단위
 function pick3d(event) {
   const c = room3dCamera; if (!c) return null;
@@ -381,8 +432,9 @@ room3d.addEventListener('pointermove', event => {
     selectWindow(room3dDrag.window); render(); return;
   }
   if (!room3dDrag.moved) return;
-  roomCam.yaw -= (event.clientX - room3dDrag.x) * .5;
-  roomCam.pitch = Math.max(10, Math.min(85, roomCam.pitch + (event.clientY - room3dDrag.y) * .3));
+  const dx = event.clientX - room3dDrag.x, dy = event.clientY - room3dDrag.y;
+  if (roomCam.inside) { roomCam.look -= dx * .3; roomCam.lookPitch = Math.max(-45, Math.min(45, roomCam.lookPitch + dy * .3)); }
+  else { roomCam.yaw -= dx * .5; roomCam.pitch = Math.max(10, Math.min(85, roomCam.pitch + dy * .3)); }
   Object.assign(room3dDrag, { x: event.clientX, y: event.clientY }); drawRoom3d();
 });
 room3d.addEventListener('pointerup', () => {
@@ -393,7 +445,19 @@ room3d.addEventListener('pointerup', () => {
   }
   room3dDrag = null;
 });
-room3d.addEventListener('wheel', event => { event.preventDefault(); roomCam.dist = Math.max(6, Math.min(25, roomCam.dist * (event.deltaY > 0 ? 1.1 : 1 / 1.1))); drawRoom3d(); }, { passive: false });
+room3d.addEventListener('wheel', event => {
+  event.preventDefault();
+  if (roomCam.inside) {
+    const step = event.deltaY > 0 ? -.3 : .3, d = direction(roomCam.look);
+    roomCam.pos = { x: Math.max(-room.width / 2 + .2, Math.min(room.width / 2 - .2, roomCam.pos.x + d.x * step)), y: Math.max(-room.depth / 2 + .2, Math.min(room.depth / 2 - .2, roomCam.pos.y + d.y * step)) };
+  } else roomCam.dist = Math.max(6, Math.min(25, roomCam.dist * (event.deltaY > 0 ? 1.1 : 1 / 1.1)));
+  drawRoom3d();
+}, { passive: false });
+$('room3dMode').addEventListener('click', () => {
+  roomCam.inside = !roomCam.inside; if (roomCam.inside) aimInside();
+  $('room3dMode').textContent = roomCam.inside ? '위에서 보기' : '방 안에서 보기'; drawRoom3d();
+});
+$('aimWindow').addEventListener('click', () => { roomCam.inside = true; aimInside(); $('room3dMode').textContent = '위에서 보기'; drawRoom3d(); });
 function drawRoom(list, sun, floor) {
   const { ctx, width, height } = canvas('room');
   const unit = Math.min(width / (room.width + 3), height / (room.depth + 2));
@@ -413,7 +477,7 @@ function drawRoom(list, sun, floor) {
     }
     ctx.fillStyle = 'rgba(244,184,72,.6)'; ctx.fill(); ctx.restore();
   }
-  lastRoom = { windows, strips, sun }; drawRoom3d();
+  lastRoom = { windows, strips, sun, list, floor }; drawRoom3d();
   ctx.strokeStyle = '#173d46'; ctx.lineWidth = 6; ctx.strokeRect(tl.x, tl.y, w, h);
   windows.forEach((win, i) => {
     const a = xy(roomLocal(win, -win.width / 2)), b = xy(roomLocal(win, win.width / 2));
@@ -458,47 +522,6 @@ $('deleteWindow').addEventListener('click', () => {
   settings.windows.splice(settings.selectedWindow, 1); selectWindow(0); render();
 });
 
-// 방 안에서 창문을 바라보는 시점. back = 창문에서 방 안쪽으로 물러선 거리(m). 물러설수록 창문이 작아지고 실내 벽이 보인다.
-function drawView(list, bearing, position, floor, camera, back, win) {
-  const SILL = win.sill, WINDOW_HEIGHT = win.height, WINDOW_WIDTH = win.width;
-  const { ctx, width, height } = canvas('view');
-  const horizon = height * .55, focal = width * .9, base = (floor - 1) * 2.8, eye = base + 1.5;
-  const normal = direction(bearing), origin = add(position, scale(normal, -back));
-  const dir = direction(bearing + camera), right = { x: dir.y, y: -dir.x };
-  const project = (p, z, near = .5) => { const d = { x: p.x - origin.x, y: p.y - origin.y }, forward = d.x * dir.x + d.y * dir.y, lateral = d.x * right.x + d.y * right.y; if (forward < near) return null; return { x: width / 2 + lateral / forward * focal, y: horizon - (z - eye) / forward * focal, d: forward }; };
-  // 실내: 창문이 있는 벽과 바닥
-  ctx.fillStyle = '#e8e1d4'; ctx.fillRect(0, 0, width, height);
-  const floorY = horizon + (eye - base) / back * focal / Math.max(.2, Math.cos(rad(camera)));
-  if (floorY < height) { ctx.fillStyle = '#b79a78'; ctx.fillRect(0, floorY, width, height - floorY); }
-  // 창문 개구부(벽 위의 실제 위치)를 투영해 그 안에만 바깥 풍경을 그린다.
-  const along = { x: normal.y, y: -normal.x }, half = WINDOW_WIDTH / 2;
-  const opening = [[-half, SILL], [half, SILL], [half, SILL + WINDOW_HEIGHT], [-half, SILL + WINDOW_HEIGHT]]
-    .map(([offset, z]) => project(add(position, scale(along, offset)), base + z, .01));
-  // ponytail: 창문 모서리 하나라도 시야 뒤로 가면(카메라를 크게 돌린 경우) 바깥 풍경을 생략한다.
-  if (opening.every(Boolean)) {
-    ctx.save();
-    ctx.beginPath(); opening.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)); ctx.closePath(); ctx.clip();
-    const sky = ctx.createLinearGradient(0, 0, 0, horizon); sky.addColorStop(0, '#aed2df'); sky.addColorStop(1, '#eef3ec'); ctx.fillStyle = sky; ctx.fillRect(0, 0, width, horizon);
-    ctx.fillStyle = '#9db0a4'; ctx.fillRect(0, horizon, width, height - horizon);
-    const sorted = [...list].sort((a, b) => { const center = v => v.footprint.reduce((sum, p) => sum + Math.hypot(p.x - origin.x, p.y - origin.y), 0) / v.footprint.length; return center(b) - center(a); });
-    for (const building of sorted) {
-      const pts = building.footprint.map(p => ({ bottom: project(p, 0), top: project(p, building.height ?? 3) }));
-      for (let i = 0; i < pts.length; i++) {
-        const a = pts[i], next = pts[(i + 1) % pts.length]; if (!a.top || !next.top) continue;
-        ctx.beginPath(); ctx.moveTo(a.bottom.x, a.bottom.y); ctx.lineTo(next.bottom.x, next.bottom.y); ctx.lineTo(next.top.x, next.top.y); ctx.lineTo(a.top.x, a.top.y); ctx.closePath(); ctx.fillStyle = building.color; ctx.fill(); ctx.strokeStyle = '#e2edec'; ctx.lineWidth = 1; ctx.stroke();
-      }
-      const top = pts.map(p => p.top); if (top.every(Boolean)) { ctx.beginPath(); top.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)); ctx.closePath(); ctx.fillStyle = '#d3ddcf'; ctx.fill(); ctx.stroke(); }
-    }
-    ctx.restore();
-    // 창틀과 창턱
-    ctx.beginPath(); opening.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)); ctx.closePath();
-    ctx.strokeStyle = '#173d46'; ctx.lineWidth = Math.min(14, Math.max(3, 0.05 / back * focal)); ctx.stroke();
-    const mid = [project(add(position, scale(along, 0)), base + SILL, .01), project(add(position, scale(along, 0)), base + SILL + WINDOW_HEIGHT, .01)];
-    if (mid.every(Boolean)) { ctx.lineWidth = Math.min(6, Math.max(2, 0.02 / back * focal)); ctx.beginPath(); ctx.moveTo(mid[0].x, mid[0].y); ctx.lineTo(mid[1].x, mid[1].y); ctx.stroke(); }
-  }
-  ctx.fillStyle = '#173d46'; ctx.font = 'bold 12px sans-serif'; ctx.fillText(`실내 시점 · 창문에서 ${back.toFixed(1)}m · 휠로 물러서기/다가가기`, 14, 22);
-}
-
 function formatMinute(minute){return `${String(Math.floor(minute/60)).padStart(2,'0')}:${String(minute%60).padStart(2,'0')}`;}
 function labelBearing(degrees){const labels=['북','북동','동','남동','남','남서','서','북서'];return `${labels[Math.round(degrees/45)%8]}쪽 · ${Math.round(degrees)}°`;}
 function render(){
@@ -516,8 +539,8 @@ function render(){
   const judgement=sunFor(win,sun);
   const day=dailyIntervals({date:settings.date,...site,evaluate:s=>{const r=all.map(w=>sunFor(w,s));return r.find(x=>x.possible===true)??r.find(x=>x.possible===null)??r[0];}});
   const intervals=day.intervals;
-  $('rotationText').textContent=`${settings.rotation}°`;$('floorText').textContent=`${floor}층`;$('heightText').textContent=`${settings.height}m`;$('timeText').textContent=formatMinute(minute);$('cameraText').textContent=`${settings.camera}°`;$('viewBackText').textContent=`${Number(settings.viewBack).toFixed(1)}m`;
-  $('bearing').textContent=labelBearing(bearing);$('viewBearing').textContent=labelBearing(bearing);
+  $('rotationText').textContent=`${settings.rotation}°`;$('floorText').textContent=`${floor}층`;$('heightText').textContent=`${settings.height}m`;$('timeText').textContent=formatMinute(minute);
+  $('bearing').textContent=labelBearing(bearing);
   $('confirmation').textContent=`이 창문은 ${labelBearing(bearing)}을 향합니다. 지도에서 주황색 화살표 쪽을 확인하세요.`;
   $('status').textContent=judgement.possible === null ? '차폐 미확인' : judgement.possible ? '직사광 가능' : '직사광 차단';$('status').className=`status ${judgement.possible?'yes':''}`;
   $('resultText').textContent=`${homeId && homeId === provisionalId ? '⚠ 임시 선택 건물 기준(주소 건물 미확인) · ' : ''}${formatMinute(minute)} · ${judgement.reason}`;
@@ -526,14 +549,9 @@ function render(){
   $('intervalText').textContent=(intervals.length?intervals.map(i=>`${formatMinute(i.start)}–${formatMinute(i.end)}`).join(' · '):'이 배치에서 예상 구간 없음')+(uncertain?' · 높이 미상 건물 때문에 일부 시간은 판정 불가':'');
   renderScene();
   realMap?.sync({ buildings: importedBuildings, site, homeId, room, wall });
-  drawMap(list,bearing,position,sun);drawView(list,bearing,position,floor,Number(settings.camera),Number(settings.viewBack),win);drawRoom(list,sun,floor);
+  drawMap(list,bearing,position,sun);drawRoom(list,sun,floor);
   try{localStorage.setItem('sunlight-demo',JSON.stringify(settings));}catch{}
 }
-$('view').addEventListener('wheel', event => {
-  event.preventDefault();
-  settings.viewBack = Math.max(.3, Math.min(4, Number(settings.viewBack) + (event.deltaY > 0 ? .2 : -.2))).toFixed(1);
-  $('viewBack').value = settings.viewBack; render();
-}, { passive: false });
 $('map').addEventListener('wheel', event => {
   event.preventDefault();
   mapZoom = Math.max(1, Math.min(20, mapZoom * (event.deltaY < 0 ? 1.2 : 1 / 1.2)));
