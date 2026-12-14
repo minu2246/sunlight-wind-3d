@@ -1,6 +1,6 @@
 import { add, scale, direction, rotate, windowPosition, windowBearing, rectangle, directSunAt, firstBuildingHit, rad } from './geometry.mjs';
 import { solarPosition, dailyIntervals } from './solar.mjs';
-import { normalizeBuildings, geojsonCenter } from './geodata.mjs';
+import { normalizeBuildings, geojsonCenter, buildingAtLocation } from './geodata.mjs';
 import { fitCamera, drawNeighborhood, pointInPolygon } from './neighborhood3d.mjs';
 import { createRealMap } from './map3d.mjs';
 
@@ -25,12 +25,13 @@ function selectBuildings(result, label) {
   const selector = $('homeBuilding'); selector.replaceChildren();
   for (const building of importedBuildings) selector.add(new Option(`${building.name} · ${building.height === null ? '높이 미상' : `${building.height.toFixed(1)}m${building.estimated ? ' (추정)' : ''}`}`, building.id));
   selector.disabled = false;
-  homeId = importedBuildings.reduce((nearest, building) => {
+  const matchedBuilding = buildingAtLocation(importedBuildings);
+  homeId = (matchedBuilding || importedBuildings.reduce((nearest, building) => {
     const a = buildingCenter(building), b = buildingCenter(nearest);
     return Math.hypot(a.x, a.y) < Math.hypot(b.x, b.y) ? building : nearest;
-  }, importedBuildings[0]).id;
+  }, importedBuildings[0])).id;
   selector.value = homeId;
-  $('dataStatus').textContent = `${label}: 건물 ${importedBuildings.length}개 표시 · 높이 미상 ${importedBuildings.filter(b => b.height === null).length}개. 목록에서 실제 집 건물을 선택하세요. ${result.status === 'partial' || result.truncated ? '일부 건물 자료가 누락되었을 수 있습니다.' : ''}`;
+  $('dataStatus').textContent = `${matchedBuilding ? '주소 좌표가 포함된 건물을 자동 선택했습니다.' : '주소 좌표가 건물 윤곽 안에 없어 가장 가까운 건물을 임시 선택했습니다. 실제 건물인지 확인하세요.'} ${label}: 건물 ${importedBuildings.length}개 표시 · 높이 미상 ${importedBuildings.filter(b => b.height === null).length}개. 목록에서 실제 집 건물을 선택하세요. ${result.status === 'partial' || result.truncated ? '일부 건물 자료가 누락되었을 수 있습니다.' : ''}`;
   render();
 }
 async function loadPlace(place) {
