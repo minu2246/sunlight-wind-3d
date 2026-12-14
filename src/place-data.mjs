@@ -29,26 +29,22 @@ export async function searchPlaces(query, options = {}) {
     if (Math.abs(lat) > 90 || Math.abs(lon) > 180) throw new Error('위도·경도 범위를 확인하세요.');
     return { source: 'coordinates', places: [{ name: `좌표 ${lat}, ${lon}`, detail: '직접 입력', lat, lon, type: 'coordinates' }] };
   }
-  const vworldKey = options.vworldKey ?? process.env.VWORLD_API_KEY;
+  const kakaoKey = options.kakaoKey ?? process.env.KAKAO_REST_API_KEY;
   const looksLikeParcel = /[가-힣]+(?:동|읍|면|리)\s*\d+(?:-\d+)?/.test(q);
-  if (looksLikeParcel && !vworldKey) throw new Error('지번 주소 검색에는 브이월드 API 키가 필요합니다. 서버에 VWORLD_API_KEY를 설정하세요.');
-  if (vworldKey) {
+  if (looksLikeParcel && !kakaoKey) throw new Error('지번 주소 검색에는 카카오 REST API 키가 필요합니다. 서버에 KAKAO_REST_API_KEY를 설정하세요.');
+  if (kakaoKey) {
     const fetcher = options.fetcher ?? fetch;
-    const url = new URL('https://api.vworld.kr/req/search');
-    for (const [key, value] of Object.entries({
-      service: 'search', request: 'search', version: '2.0', type: 'ADDRESS',
-      category: 'PARCEL', format: 'json', crs: 'EPSG:4326', size: '5', query: q, key: vworldKey
-    })) url.searchParams.set(key, value);
-    const response = await fetcher(url, { signal: AbortSignal.timeout(15000) });
-    if (!response.ok) throw new Error(`브이월드 주소 검색 오류 (${response.status})`);
+    const response = await fetcher(`https://dapi.kakao.com/v2/local/search/address.json?query=${encodeURIComponent(q)}`, {
+      headers: { Authorization: `KakaoAK ${kakaoKey}` }, signal: AbortSignal.timeout(15000)
+    });
+    if (!response.ok) throw new Error(`카카오 주소 검색 오류 (${response.status})`);
     const data = await response.json();
-    if (data.response?.status === 'OK') {
-      const items = data.response.result?.items || [];
-      const places = items.map(item => ({
-        name: item.address?.parcel || item.title || q, detail: '지번 주소',
-        lat: Number(item.point?.y), lon: Number(item.point?.x), type: 'address'
+    if (data.documents?.length) {
+      const places = data.documents.map(doc => ({
+        name: doc.address_name, detail: doc.road_address?.building_name || '주소 검색 결과',
+        lat: Number(doc.y), lon: Number(doc.x), type: 'address'
       })).filter(place => Number.isFinite(place.lat) && Number.isFinite(place.lon));
-      if (places.length) return { source: 'vworld-address', places };
+      if (places.length) return { source: 'kakao-address', places };
     }
     if (looksLikeParcel) throw new Error('일치하는 지번 주소가 없습니다. 시·구를 포함한 주소로 다시 검색하세요.');
   }
