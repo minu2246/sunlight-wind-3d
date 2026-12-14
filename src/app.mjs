@@ -1,4 +1,4 @@
-import { add, scale, direction, rotate, windowPosition, windowBearing, rectangle, directSunAt, firstBuildingHit, rad } from './geometry.mjs';
+import { add, scale, direction, rotate, windowPosition, windowBearing, rectangle, directSunAt, firstBuildingHit, rad, floorPatch } from './geometry.mjs';
 import { solarPosition, dailyIntervals } from './solar.mjs';
 import { normalizeBuildings, geojsonCenter, pickHomeBuilding, toLocal, wallAnchor } from './geodata.mjs';
 import { fitCamera, drawNeighborhood, pointInPolygon } from './neighborhood3d.mjs';
@@ -67,13 +67,33 @@ $('placeResults').addEventListener('change', event => { const place = searchResu
 const defaults = { wall: 'south', rotation: 0, floor: 3, height: 16, minute: 720, camera: 0, viewBack: 0.4, winWidth: 1.8, winHeight: 1.2, winSill: 0.9, date: new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' }) };
 let settings;
 try { settings = { ...defaults, ...JSON.parse(localStorage.getItem('sunlight-demo') || '{}') }; } catch { settings = { ...defaults }; }
+// 방의 창문 목록. 왼쪽 설정의 벽·창문 크기 입력은 선택한 창문을 편집한다.
+const wallLength = wall => wall === 'north' || wall === 'south' ? room.width : room.depth;
+function fitWindow(w) {
+  const n = (v, min, max, fallback) => { v = Number(v); return Number.isFinite(v) ? Math.max(min, Math.min(max, v)) : fallback; };
+  const width = n(w.width, .3, wallLength(w.wall), 1.8), sill = n(w.sill, 0, 2.5, .9), slack = (wallLength(w.wall) - width) / 2;
+  return { wall: w.wall, width, sill, height: Math.min(n(w.height, .3, 2.8, 1.2), 2.8 - sill), offset: n(w.offset, -slack, slack, 0) };
+}
+const current = () => settings.windows[settings.selectedWindow] ?? settings.windows[0];
+function storeSelected() { Object.assign(current(), fitWindow({ ...current(), wall: settings.wall, width: settings.winWidth, height: settings.winHeight, sill: settings.winSill })); }
+function selectWindow(i) {
+  settings.selectedWindow = i;
+  const w = current();
+  Object.assign(settings, { wall: w.wall, winWidth: w.width, winHeight: w.height, winSill: w.sill });
+  for (const id of ['wall', 'winWidth', 'winHeight', 'winSill']) $(id).value = settings[id];
+}
+function initWindows() {
+  if (!Array.isArray(settings.windows) || !settings.windows.length) settings.windows = [fitWindow({ wall: settings.wall, width: settings.winWidth, height: settings.winHeight, sill: settings.winSill })];
+  selectWindow(Math.min(Number(settings.selectedWindow) || 0, settings.windows.length - 1));
+}
+initWindows();
 const fieldIds = ['wall', 'rotation', 'floor', 'height', 'minute', 'camera', 'date', 'viewBack', 'winWidth', 'winHeight', 'winSill'];
 for (const id of fieldIds) {
   $(id).value = settings[id];
-  $(id).addEventListener('input', () => { settings[id] = $(id).value; if (id === 'wall' || id === 'rotation') roomAnchor = null; render(); });
+  $(id).addEventListener('input', () => { settings[id] = $(id).value; if (['wall', 'winWidth', 'winHeight', 'winSill'].includes(id)) storeSelected(); if (id === 'rotation') roomAnchor = null; render(); });
 }
 $('reset').addEventListener('click', () => {
-  settings = { ...defaults };
+  settings = { ...defaults }; initWindows();
   importedBuildings = null; homeId = null; provisionalId = null; roomAnchor = null;
   site.latitude = 37.5665; site.longitude = 126.978;
   $('buildingFile').value = '';
@@ -114,7 +134,7 @@ function placeWindowAt(point) {
   const home = importedBuildings?.find(building => building.id === homeId);
   const anchor = home && wallAnchor(home.footprint, point);
   if (!anchor) return;
-  settings.wall = 'south'; $('wall').value = 'south';
+  settings.wall = 'south'; $('wall').value = 'south'; current().offset = 0; storeSelected();
   settings.rotation = Math.round(((anchor.bearing - 180 + 540) % 360) - 180); $('rotation').value = settings.rotation;
   roomAnchor = add(anchor.point, scale(direction(anchor.bearing), -room.depth / 2));
   $('dataStatus').textContent = `${home.name} 외벽에 창문을 배치했습니다 · 바깥 방향 ${labelBearing(anchor.bearing)}. 다른 외벽을 클릭하면 옮겨집니다.`;
@@ -255,14 +275,81 @@ function drawMap(list, bearing, position, sun) {
   if (sun.altitude > 0) { const s = xy(add(room.center,scale(direction(sun.azimuth),Math.min(31,extent*.8)))); ctx.fillStyle='#e8aa43';ctx.beginPath();ctx.arc(s.x,s.y,8,0,Math.PI*2);ctx.fill(); }
 }
 
-// 방 안에서 창문을 바라보는 시점. back = 창문에서 방 안쪽으로 물러선 거리(m). 물러설수록 창문이 작아지고 실내 벽이 보인다.
-// 사용자가 입력한 창문 크기(m). 같은 값을 일조 계산(창문 중심 높이)과 창밖 장면에 쓴다.
-// 방 폭(6m)과 층고(2.8m)를 넘지 않게 제한한다.
-function windowSize() {
-  const value = (key, min, max, fallback) => { const n = Number(settings[key]); return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback; };
-  const width = value('winWidth', .3, room.width, 1.8), sill = value('winSill', 0, 2.5, .9);
-  return { width, sill, height: Math.min(value('winHeight', .3, 2.8, 1.2), 2.8 - sill) };
+// 05 · 방 평면도(방 기준 좌표, 남쪽 벽이 아래). 창문을 추가·드래그하고 현재 시간에 바닥에 드는 햇빛을 그린다.
+const STRIPS = 8; // ponytail: 창문을 폭 방향 8조각으로 나눠 조각마다 차폐를 본다. 더 촘촘한 그림자가 필요하면 늘린다.
+let roomTransform = null, dragWindow = null;
+const roomLocal = (w, along) => windowPosition({ ...room, center: { x: 0, y: 0 }, rotation: 0 }, w.wall, w.offset + along);
+function drawRoom(list, sun, floor) {
+  const { ctx, width, height } = canvas('room');
+  const unit = Math.min(width / (room.width + 3), height / (room.depth + 2));
+  roomTransform = { unit, width, height };
+  const xy = p => ({ x: width / 2 + p.x * unit, y: height / 2 - p.y * unit });
+  const tl = xy({ x: -room.width / 2, y: room.depth / 2 }), w = room.width * unit, h = room.depth * unit;
+  ctx.fillStyle = '#f5f5ee'; ctx.fillRect(0, 0, width, height);
+  ctx.fillStyle = '#e8e1d4'; ctx.fillRect(tl.x, tl.y, w, h);
+  const windows = settings.windows.map(fitWindow);
+  let litWindows = 0;
+  if (sun.altitude > 0) {
+    ctx.save(); ctx.beginPath(); ctx.rect(tl.x, tl.y, w, h); ctx.clip(); ctx.beginPath();
+    for (const win of windows) {
+      const strip = win.width / STRIPS; let lit = false;
+      for (let i = 0; i < STRIPS; i++) {
+        const mid = -win.width / 2 + strip * (i + .5);
+        if (directSunAt({ room, wall: win.wall, offset: win.offset + mid, sun, buildings: list, floor, sill: win.sill, windowHeight: win.height }).possible !== true) continue;
+        lit = true;
+        floorPatch(roomLocal(win, mid - strip / 2), roomLocal(win, mid + strip / 2), win.sill, win.sill + win.height, sun.azimuth - room.rotation, sun.altitude)
+          .forEach((p, j) => { const q = xy(p); j ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); });
+        ctx.closePath();
+      }
+      if (lit) litWindows++;
+    }
+    ctx.fillStyle = 'rgba(244,184,72,.6)'; ctx.fill(); ctx.restore();
+  }
+  ctx.strokeStyle = '#173d46'; ctx.lineWidth = 6; ctx.strokeRect(tl.x, tl.y, w, h);
+  windows.forEach((win, i) => {
+    const a = xy(roomLocal(win, -win.width / 2)), b = xy(roomLocal(win, win.width / 2));
+    ctx.strokeStyle = i === settings.selectedWindow ? '#e4783d' : '#8fc3d4'; ctx.lineWidth = 8; ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+  });
+  ctx.fillStyle = '#385058'; ctx.font = 'bold 11px sans-serif'; ctx.textAlign = 'center';
+  for (const [wall, p] of Object.entries({ north: { x: 0, y: room.depth / 2 + .5 }, south: { x: 0, y: -room.depth / 2 - .5 }, east: { x: room.width / 2 + .75, y: 0 }, west: { x: -room.width / 2 - .75, y: 0 } })) {
+    const q = xy(p); ctx.fillText(labelBearing(windowBearing(room, wall)), q.x, q.y + 4);
+  }
+  if (sun.altitude > 0) { const s = xy(scale(direction(sun.azimuth - room.rotation), room.depth / 2 + .9)); ctx.fillStyle = '#e8aa43'; ctx.beginPath(); ctx.arc(s.x, s.y, 7, 0, Math.PI * 2); ctx.fill(); }
+  const n = direction(-room.rotation), c = { x: width - 26, y: 30 };
+  ctx.strokeStyle = '#b95f25'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(c.x - n.x * 12, c.y + n.y * 12); ctx.lineTo(c.x + n.x * 12, c.y - n.y * 12); ctx.stroke();
+  ctx.fillStyle = '#b95f25'; ctx.fillText('N', c.x + n.x * 20, c.y - n.y * 20 + 4);
+  const sel = windows[settings.selectedWindow];
+  $('roomText').textContent = `창문 ${windows.length}개 · 선택: ${labelBearing(windowBearing(room, sel.wall))} 벽 폭 ${sel.width}m · 지금 햇빛이 드는 창문 ${sun.altitude > 0 ? litWindows : 0}개`;
+  $('deleteWindow').disabled = windows.length < 2;
 }
+function roomHit(event) {
+  const { unit, width, height } = roomTransform, p = { x: (event.offsetX - width / 2) / unit, y: -(event.offsetY - height / 2) / unit };
+  const d = { north: Math.abs(p.y - room.depth / 2), south: Math.abs(p.y + room.depth / 2), east: Math.abs(p.x - room.width / 2), west: Math.abs(p.x + room.width / 2) };
+  const wall = Object.keys(d).reduce((a, b) => d[a] <= d[b] ? a : b);
+  return { wall, distance: d[wall], offset: wall === 'north' || wall === 'south' ? p.x : p.y };
+}
+const roomCanvas = $('room');
+roomCanvas.addEventListener('pointerdown', event => {
+  if (!roomTransform) return;
+  const hit = roomHit(event);
+  if (hit.distance > .8) return;
+  let index = settings.windows.findIndex(w => w.wall === hit.wall && Math.abs(w.offset - hit.offset) <= w.width / 2 + .2);
+  if (index < 0) { settings.windows.push(fitWindow({ wall: hit.wall, offset: hit.offset, width: 1.8, height: 1.2, sill: .9 })); index = settings.windows.length - 1; }
+  selectWindow(index); dragWindow = index; roomCanvas.setPointerCapture(event.pointerId); render();
+});
+roomCanvas.addEventListener('pointermove', event => {
+  if (dragWindow === null) return;
+  const hit = roomHit(event), w = settings.windows[dragWindow];
+  Object.assign(w, fitWindow({ ...w, wall: hit.wall, offset: hit.offset }));
+  selectWindow(dragWindow); render();
+});
+roomCanvas.addEventListener('pointerup', () => { dragWindow = null; });
+$('deleteWindow').addEventListener('click', () => {
+  if (settings.windows.length < 2) return;
+  settings.windows.splice(settings.selectedWindow, 1); selectWindow(0); render();
+});
+
+// 방 안에서 창문을 바라보는 시점. back = 창문에서 방 안쪽으로 물러선 거리(m). 물러설수록 창문이 작아지고 실내 벽이 보인다.
 function drawView(list, bearing, position, floor, camera, back, win) {
   const SILL = win.sill, WINDOW_HEIGHT = win.height, WINDOW_WIDTH = win.width;
   const { ctx, width, height } = canvas('view');
@@ -312,12 +399,13 @@ function render(){
   $('buildingHeight').disabled = !selectedBuilding;
   $('saveHeight').disabled = !selectedBuilding;
   $('buildingHeight').value = selectedBuilding?.height ?? '';
-  const floor=Number(settings.floor), wall=settings.wall, bearing=windowBearing(room,wall), position=windowPosition(room,wall), list=buildings();
+  const floor=Number(settings.floor), wall=settings.wall, bearing=windowBearing(room,wall), position=windowPosition(room,wall,current().offset), list=buildings();
   const minute=Number(settings.minute), instant=new Date(`${settings.date}T00:00:00+09:00`);instant.setTime(instant.getTime()+minute*60000);
   const sun=solarPosition(instant,site.latitude,site.longitude);
-  const win=windowSize();
-  const judgement=directSunAt({room,wall,sun,buildings:list,floor,sill:win.sill,windowHeight:win.height,windowWidth:win.width});
-  const day=dailyIntervals({date:settings.date,...site,evaluate:s=>directSunAt({room,wall,sun:s,buildings:list,floor,sill:win.sill,windowHeight:win.height,windowWidth:win.width})});
+  const win=fitWindow(current()), all=settings.windows.map(fitWindow);
+  const sunFor=(w,s)=>directSunAt({room,wall:w.wall,offset:w.offset,sun:s,buildings:list,floor,sill:w.sill,windowHeight:w.height,windowWidth:w.width});
+  const judgement=sunFor(win,sun);
+  const day=dailyIntervals({date:settings.date,...site,evaluate:s=>{const r=all.map(w=>sunFor(w,s));return r.find(x=>x.possible===true)??r.find(x=>x.possible===null)??r[0];}});
   const intervals=day.intervals;
   $('rotationText').textContent=`${settings.rotation}°`;$('floorText').textContent=`${floor}층`;$('heightText').textContent=`${settings.height}m`;$('timeText').textContent=formatMinute(minute);$('cameraText').textContent=`${settings.camera}°`;$('viewBackText').textContent=`${Number(settings.viewBack).toFixed(1)}m`;
   $('bearing').textContent=labelBearing(bearing);$('viewBearing').textContent=labelBearing(bearing);
@@ -329,7 +417,7 @@ function render(){
   $('intervalText').textContent=(intervals.length?intervals.map(i=>`${formatMinute(i.start)}–${formatMinute(i.end)}`).join(' · '):'이 배치에서 예상 구간 없음')+(uncertain?' · 높이 미상 건물 때문에 일부 시간은 판정 불가':'');
   renderScene();
   realMap?.sync({ buildings: importedBuildings, site, homeId, room, wall });
-  drawMap(list,bearing,position,sun);drawView(list,bearing,position,floor,Number(settings.camera),Number(settings.viewBack),win);
+  drawMap(list,bearing,position,sun);drawView(list,bearing,position,floor,Number(settings.camera),Number(settings.viewBack),win);drawRoom(list,sun,floor);
   try{localStorage.setItem('sunlight-demo',JSON.stringify(settings));}catch{}
 }
 $('view').addEventListener('wheel', event => {

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { windowBearing, directSunAt, rectangle, firstBuildingHit } from '../src/geometry.mjs';
+import { windowBearing, directSunAt, rectangle, firstBuildingHit, floorPatch } from '../src/geometry.mjs';
 import { solarPosition } from '../src/solar.mjs';
 
 const room = { center: { x: 0, y: 0 }, width: 4, depth: 4, rotation: 0 };
@@ -39,6 +39,18 @@ test('창문 폭이 넓으면 가장자리로 드는 직사광도 판정한다',
   const wide = directSunAt({ room, wall: 'south', sun, buildings: [block], windowWidth: 3 });
   assert.equal(wide.possible, true);
   assert.match(wide.reason, /창문 일부/);
+});
+
+test('창문 위치(offset)를 옮기면 그 위치에서 차폐를 본다', () => {
+  const block = { id: 'side', name: '옆 건물', footprint: rectangle(-1, -12, 2, 4), height: 15 };
+  const sun = { azimuth: 180, altitude: 20 };
+  assert.equal(directSunAt({ room, wall: 'south', sun, buildings: [block], offset: -1 }).possible, false);
+  assert.equal(directSunAt({ room, wall: 'south', sun, buildings: [block], offset: 1.5 }).possible, true);
+});
+
+test('바닥 햇빛 영역은 창 높이만큼 방 안쪽으로 밀린다', () => {
+  const patch = floorPatch({ x: -1, y: -2.5 }, { x: 1, y: -2.5 }, 0.9, 2.1, 180, 45);
+  assert.deepEqual(patch.map(p => [Math.round(p.x * 100) / 100, Math.round(p.y * 100) / 100]), [[-1, -1.6], [1, -1.6], [1, -0.4], [-1, -0.4]]);
 });
 
 test('높이 없는 가림 건물은 직사광 가능으로 단정하지 않는다', () => {

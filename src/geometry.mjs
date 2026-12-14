@@ -48,13 +48,13 @@ export function firstBuildingHit(origin, bearing, buildings) {
 }
 
 // ponytail: samples the window centre and both side edges only; add more points if narrow gaps between buildings matter.
-export function directSunAt({ room, wall, sun, buildings, floor = 1, floorHeight = 2.8, sill = 0.9, windowHeight = 1.2, windowWidth = 0 }) {
+export function directSunAt({ room, wall, sun, buildings, floor = 1, floorHeight = 2.8, sill = 0.9, windowHeight = 1.2, windowWidth = 0, offset = 0 }) {
   if (sun.altitude <= 0) return { possible: false, reason: '태양이 지평선 아래' };
   const normal = direction(windowBearing(room, wall));
   if (dot(normal, direction(sun.azimuth)) <= 0) return { possible: false, reason: '창문 반대편의 태양' };
   const height = (floor - 1) * floorHeight + sill + windowHeight / 2;
   const offsets = windowWidth > 0 ? [0, -windowWidth / 2, windowWidth / 2] : [0];
-  const results = offsets.map(offset => sunFrom(windowPosition(room, wall, offset), height, sun, buildings));
+  const results = offsets.map(o => sunFrom(windowPosition(room, wall, offset + o), height, sun, buildings));
   const lit = results.filter(result => result.possible === true).length;
   if (lit && lit < results.length) return { ...results.find(result => result.possible === true), reason: `창문 일부 직사광 (${lit}/${results.length} 지점)` };
   return results.find(result => result.possible === true) ?? results.find(result => result.possible === null) ?? results[0];
@@ -71,6 +71,13 @@ function sunFrom(origin, height, sun, buildings) {
   }
   if (unknown) return { possible: null, reason: `${unknown.building.name} 높이 미상`, hit: unknown };
   return { possible: true, reason: '맑은 하늘 기준 직사광 가능', hit: candidates[0] || null };
+}
+
+// 창문 구간 a→b(방 기준 좌표)를 지난 햇빛이 방 바닥(높이 0)에 닿는 사각형. sunAzimuth는 방 기준 방위(태양 방위 - 방 회전).
+export function floorPatch(a, b, sill, top, sunAzimuth, altitude) {
+  const t = 1 / Math.tan(rad(altitude)), d = direction(sunAzimuth);
+  const at = (p, z) => ({ x: p.x - d.x * z * t, y: p.y - d.y * z * t });
+  return [at(a, sill), at(b, sill), at(b, top), at(a, top)];
 }
 
 export function rectangle(cx, cy, width, depth) {
