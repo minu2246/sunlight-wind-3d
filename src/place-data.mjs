@@ -1,3 +1,4 @@
+import { summarizeWind } from './wind.mjs';
 // AltimeterCloud API는 AWS WAF 봇 검증 때문에 서버 요청에 HTTP 405(Human Verification)를 반환한다(2026-12-14 확인).
 // 대신 키가 필요 없는 OpenStreetMap 서비스(Nominatim, Overpass)를 쓴다.
 const NOMINATIM = 'https://nominatim.openstreetmap.org/search';
@@ -200,4 +201,23 @@ export function overpassToGeojson(elements) {
       geometry: valid.length === 1 ? { type: 'Polygon', coordinates: valid[0] } : { type: 'MultiPolygon', coordinates: valid } });
   }
   return { type: 'FeatureCollection', features };
+}
+
+// 바람: Open-Meteo 과거 기상자료(ERA5 재분석, 키 불필요)의 최근 5개 완결 연도 시간별 10m 바람을 계절·16방위로 요약한다.
+// 격자가 수 km라 좌표를 0.05°로 묶어 캐시를 나눠 쓴다(30일).
+export async function windClimate(lat, lon, options = {}) {
+  const latitude = Number(lat), longitude = Number(lon);
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) throw new Error('유효한 위치 좌표가 필요합니다.');
+  const la = (Math.round(latitude * 20) / 20).toFixed(2), lo = (Math.round(longitude * 20) / 20).toFixed(2);
+  const last = (options.now ?? new Date()).getFullYear() - 1, first = last - 4;
+  // 5년을 한 번에 받으면 1~2분 넘게 걸려(2026-12-15 측정) 연도별로 동시에 받아 합친다(연도당 약 2초).
+  const years = Array.from({ length: 5 }, (_, i) => first + i);
+  const parts = await Promise.all(years.map(async year => {
+    const url = `https://archive-api.open-meteo.com/v1/archive?latitude=${la}&longitude=${lo}&start_date=${year}-01-01&end_date=${year}-12-31&hourly=wind_speed_10m,wind_direction_10m&wind_speed_unit=ms&timezone=Asia%2FSeoul`;
+    const data = await provider(url, `wind:${la}:${lo}:${year}`, { ...options, ttl: 30 * 86_400_000 });
+    if (!Array.isArray(data.hourly?.time)) throw new Error(data.reason || '바람 자료 형식이 올바르지 않습니다.');
+    return data.hourly;
+  }));
+  const hourly = Object.fromEntries(['time', 'wind_speed_10m', 'wind_direction_10m'].map(key => [key, parts.flatMap(p => p[key])]));
+  return { source: 'open-meteo-era5', years: `${first}–${last}`, latitude: Number(la), longitude: Number(lo), seasons: summarizeWind(hourly) };
 }
