@@ -14,6 +14,27 @@ export function toLocal([longitude, latitude], site) {
   };
 }
 
+export function geojsonCenter(geojson) {
+  if (geojson?.type !== 'FeatureCollection' || !Array.isArray(geojson.features)) {
+    throw new Error('GeoJSON FeatureCollection이 필요합니다.');
+  }
+  let west = Infinity, east = -Infinity, south = Infinity, north = -Infinity;
+  for (const feature of geojson.features) {
+    const geometry = feature?.geometry;
+    if (!geometry || !['Polygon', 'MultiPolygon'].includes(geometry.type)) continue;
+    const polygons = geometry.type === 'Polygon' ? [geometry.coordinates] : geometry.coordinates;
+    for (const rings of polygons) for (const ring of rings || []) for (const point of ring || []) {
+      const [longitude, latitude] = point || [];
+      if (!Number.isFinite(longitude) || !Number.isFinite(latitude)
+          || Math.abs(longitude) > 180 || Math.abs(latitude) > 90) continue;
+      west = Math.min(west, longitude); east = Math.max(east, longitude);
+      south = Math.min(south, latitude); north = Math.max(north, latitude);
+    }
+  }
+  if (!Number.isFinite(west)) throw new Error('유효한 WGS84 건물 좌표가 없습니다.');
+  return { latitude: (south + north) / 2, longitude: (west + east) / 2 };
+}
+
 function positiveNumber(value) {
   if (value === null || value === undefined || value === '') return null;
   const normalized = typeof value === 'string' ? value.trim().replace(/\s*m$/i, '') : value;
