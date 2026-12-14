@@ -72,7 +72,7 @@ const wallLength = wall => wall === 'north' || wall === 'south' ? room.width : r
 function fitWindow(w) {
   const n = (v, min, max, fallback) => { v = Number(v); return Number.isFinite(v) ? Math.max(min, Math.min(max, v)) : fallback; };
   const width = n(w.width, .3, wallLength(w.wall), 1.8), sill = n(w.sill, 0, 2.5, .9), slack = (wallLength(w.wall) - width) / 2;
-  return { wall: w.wall, width, sill, height: Math.min(n(w.height, .3, 2.8, 1.2), 2.8 - sill), offset: n(w.offset, -slack, slack, 0) };
+  return { wall: w.wall, width, sill, height: Math.round(Math.min(n(w.height, .3, 2.8, 1.2), 2.8 - sill) * 100) / 100, offset: n(w.offset, -slack, slack, 0) };
 }
 const current = () => settings.windows[settings.selectedWindow] ?? settings.windows[0];
 function storeSelected() { Object.assign(current(), fitWindow({ ...current(), wall: settings.wall, width: settings.winWidth, height: settings.winHeight, sill: settings.winSill })); }
@@ -321,6 +321,7 @@ function drawRoom3d() {
     { wall: 'west', axis: 'x', value: -W, half: W, n: { x: -1, y: 0 }, pts: [{ x: -W, y: -D, z: 0 }, { x: -W, y: D, z: 0 }, { x: -W, y: D, z: H }, { x: -W, y: -D, z: H }] }
   ];
   const near = s => s.wall && s.n.x * eye.x + s.n.y * eye.y > s.half;
+  room3dCamera = { eye, f, r, u, focal, width, height, walls: surfaces.filter(s => s.wall && !near(s)) };
   for (const s of surfaces.filter(s => !near(s))) {
     path(s.pts); ctx.fillStyle = s.fill ?? '#efe9de'; ctx.fill(); ctx.strokeStyle = '#c8bca8'; ctx.lineWidth = 1; ctx.stroke();
     windows.forEach((win, i) => { if (win.wall !== s.wall) return; const [a, b] = winEnds(win); path(quad(win, a, b)); ctx.fillStyle = '#bfe0ec'; ctx.fill(); ctx.strokeStyle = i === settings.selectedWindow ? '#e4783d' : '#173d46'; ctx.lineWidth = 3; ctx.stroke(); });
@@ -342,18 +343,56 @@ function drawRoom3d() {
   }
   ctx.setLineDash([]);
   if (sun.altitude > 0) { const s = P({ x: -light.x * 6, y: -light.y * 6, z: 1 - light.z * 6 }); ctx.fillStyle = '#e8aa43'; ctx.beginPath(); ctx.arc(s.x, s.y, 9, 0, Math.PI * 2); ctx.fill(); }
-  ctx.fillStyle = '#173d46'; ctx.font = 'bold 12px sans-serif'; ctx.textAlign = 'left'; ctx.fillText('3D · 드래그로 회전 · 휠로 확대/축소', 12, 20);
+  ctx.fillStyle = '#173d46'; ctx.font = 'bold 12px sans-serif'; ctx.textAlign = 'left'; ctx.fillText('3D · 안쪽 벽 클릭: 창문 추가 · 창문 드래그: 이동 · 빈 곳 드래그: 회전 · 휠: 확대', 12, 20);
+}
+// 화면 점에서 쏜 시선이 처음 닿는 안쪽(실선) 벽과 그 위치. offset = 벽을 따라간 거리, z = 바닥에서 높이.
+let room3dCamera = null;
+const snap = v => Math.round(v * 20) / 20; // 5cm 단위
+function pick3d(event) {
+  const c = room3dCamera; if (!c) return null;
+  const sx = (event.offsetX - c.width / 2) / c.focal, sy = -(event.offsetY - c.height / 2) / c.focal;
+  const d = { x: c.f.x + c.r.x * sx + c.u.x * sy, y: c.f.y + c.r.y * sx + c.u.y * sy, z: c.f.z + c.r.z * sx + c.u.z * sy };
+  let best = null;
+  for (const s of c.walls) {
+    const t = (s.value - c.eye[s.axis]) / d[s.axis];
+    if (!(t > 0) || (best && best.t < t)) continue;
+    const p = { x: c.eye.x + d.x * t, y: c.eye.y + d.y * t, z: c.eye.z + d.z * t }, along = s.axis === 'y' ? p.x : p.y;
+    if (Math.abs(along) > (s.axis === 'y' ? room.width : room.depth) / 2 || p.z < 0 || p.z > ROOM_HEIGHT) continue;
+    best = { t, wall: s.wall, offset: along, z: p.z };
+  }
+  return best;
 }
 const room3d = $('room3d');
 let room3dDrag = null;
-room3d.addEventListener('pointerdown', event => { room3dDrag = { x: event.clientX, y: event.clientY }; room3d.setPointerCapture(event.pointerId); });
+room3d.addEventListener('pointerdown', event => {
+  const hit = pick3d(event);
+  const index = hit ? settings.windows.findIndex(w => w.wall === hit.wall && Math.abs(w.offset - hit.offset) <= w.width / 2 + .1 && hit.z >= w.sill - .1 && hit.z <= w.sill + w.height + .1) : -1;
+  room3dDrag = { x: event.clientX, y: event.clientY, moved: false, wallHit: index < 0 ? hit : null };
+  if (index >= 0) { const w = settings.windows[index]; room3dDrag.window = index; room3dDrag.grab = { offset: hit.offset - w.offset, z: hit.z - w.sill }; selectWindow(index); render(); }
+  room3d.setPointerCapture(event.pointerId);
+});
 room3d.addEventListener('pointermove', event => {
   if (!room3dDrag) return;
+  if (Math.hypot(event.clientX - room3dDrag.x, event.clientY - room3dDrag.y) > 4) room3dDrag.moved = true;
+  if (room3dDrag.window !== undefined) {
+    const hit = pick3d(event), w = settings.windows[room3dDrag.window];
+    if (!hit) return;
+    Object.assign(w, fitWindow({ ...w, wall: hit.wall, offset: snap(hit.offset - room3dDrag.grab.offset), sill: snap(Math.min(hit.z - room3dDrag.grab.z, ROOM_HEIGHT - w.height)) }));
+    selectWindow(room3dDrag.window); render(); return;
+  }
+  if (!room3dDrag.moved) return;
   roomCam.yaw -= (event.clientX - room3dDrag.x) * .5;
   roomCam.pitch = Math.max(10, Math.min(85, roomCam.pitch + (event.clientY - room3dDrag.y) * .3));
-  room3dDrag = { x: event.clientX, y: event.clientY }; drawRoom3d();
+  Object.assign(room3dDrag, { x: event.clientX, y: event.clientY }); drawRoom3d();
 });
-room3d.addEventListener('pointerup', () => { room3dDrag = null; });
+room3d.addEventListener('pointerup', () => {
+  const hit = room3dDrag?.wallHit;
+  if (hit && !room3dDrag.moved) {
+    settings.windows.push(fitWindow({ wall: hit.wall, offset: snap(hit.offset), width: 1.8, height: 1.2, sill: snap(Math.min(hit.z - .6, ROOM_HEIGHT - 1.2)) }));
+    selectWindow(settings.windows.length - 1); render();
+  }
+  room3dDrag = null;
+});
 room3d.addEventListener('wheel', event => { event.preventDefault(); roomCam.dist = Math.max(6, Math.min(25, roomCam.dist * (event.deltaY > 0 ? 1.1 : 1 / 1.1))); drawRoom3d(); }, { passive: false });
 function drawRoom(list, sun, floor) {
   const { ctx, width, height } = canvas('room');
