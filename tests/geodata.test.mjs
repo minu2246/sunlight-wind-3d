@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { toLocal, normalizeBuildings, buildingHeight } from '../src/geodata.mjs';
+import { toLocal, normalizeBuildings, buildingHeight, geojsonCenter } from '../src/geodata.mjs';
 
 const site = { latitude: 37.5665, longitude: 126.978 };
 const square = (lon, lat) => [[lon, lat], [lon + .0001, lat], [lon + .0001, lat + .0001], [lon, lat + .0001], [lon, lat]];
@@ -40,4 +40,15 @@ test('형식 오류와 좌표계 오류를 조용히 실측 건물로 취급하�
   ] };
   assert.equal(normalizeBuildings(input, site).buildings.length, 0);
   assert.match(normalizeBuildings(input, site).warnings[0], /좌표/);
+});
+
+test('다른 지역의 GeoJSON 중심으로 건물을 정규화한다', () => {
+  const busan = { latitude: 35.1796, longitude: 129.0756 };
+  const data = { type: 'FeatureCollection', features: [
+    { type: 'Feature', geometry: { type: 'Polygon', coordinates: [square(busan.longitude, busan.latitude)] }, properties: { height: 20 } }
+  ] };
+  const center = geojsonCenter(data);
+  assert.ok(Math.abs(center.latitude - busan.latitude) < .001);
+  assert.ok(Math.abs(center.longitude - busan.longitude) < .001);
+  assert.equal(normalizeBuildings(data, center, { radius: 500 }).buildings.length, 1);
 });
