@@ -185,7 +185,7 @@ export async function createRealMap({ container, onSelect, onStatus }) {
     map.on('mouseenter', layer, () => { map.getCanvas().style.cursor = 'pointer'; });
     map.on('mouseleave', layer, () => { map.getCanvas().style.cursor = ''; });
   }
-  onStatus('실제 지도 로딩 완료 · 드래그 회전, 마우스 휠 확대, 건물 클릭 선택 · 선택한 건물을 다시 클릭하면 그 외벽에 창문 배치');
+  onStatus('건물 클릭 = 내 집 선택 · 한 번 더 클릭 = 그 외벽에 창문');
   const REDUCE_MOTION = matchMedia('(prefers-reduced-motion: reduce)').matches;
   let wind = null, windSite = null, windFrame = 0, lastWind = '', lastShadow = '';
   const lanePoints = (lane, a, b, steps) => Array.from({ length: steps + 1 }, (_, j) => toLongitudeLatitude(windLane(wind, lane, a + (b - a) * j / steps), windSite));

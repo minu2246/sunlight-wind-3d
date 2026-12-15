@@ -733,7 +733,7 @@ function drawRoom3d() {
     sunDot();
   }
   ctx.fillStyle = '#173d46'; ctx.font = 'bold 12px sans-serif'; ctx.textAlign = 'left';
-  (inside ? ['방 안 시점 · 드래그/←→/Shift+휠: 제자리에서 고개 돌리기 · 휠/↑↓: 앞뒤', '벽 클릭: 창문 추가 · 창문·가구 드래그: 이동'] : ['위에서 보기 · 안쪽 벽 클릭: 창문 추가 · 창문·가구 드래그: 이동', '빈 곳 드래그: 회전 · 휠: 확대']).forEach((text, i) => ctx.fillText(text, 12, 20 + 15 * i));
+  (inside ? ['방 안 · 끌기: 둘러보기 · 휠: 앞뒤'] : ['위에서 보기 · 끌기: 회전 · 휠: 확대']).forEach((text, i) => ctx.fillText(text, 12, 20 + 15 * i));
   if (flowNote) { ctx.fillStyle = '#245f80'; `${REDUCE_MOTION ? '파란 화살표' : '바람 줄기'}: ${flowNote}`.split('\n').forEach((text, i) => ctx.fillText(text, 12, 53 + 16 * i)); }
 }
 // 바람 줄기 애니메이션: 3D 방 위에 겹친 캔버스(#room3dWind)에 그린다. 방 장면은 다시 그리지 않고 room3dCamera 투영만 쓴다.
