@@ -1,4 +1,4 @@
-import { WALLS, add, scale, direction, rotate, windowPosition, windowBearing, rectangle, directSunAt, firstBuildingHit, rad, floorPatch, projectAlong, exitPoint } from './geometry.mjs';
+import { WALLS, add, scale, direction, rotate, windowPosition, windowBearing, rectangle, directSunAt, firstBuildingHit, rad, floorPatch, projectAlong, exitPoint, lightReach, skyFactor } from './geometry.mjs';
 import { solarPosition, dailyIntervals, solsticeVerdict } from './solar.mjs';
 import { normalizeBuildings, estimateMissingHeights, geojsonCenter, pickHomeBuilding, toLocal, wallAnchor, wallHit } from './geodata.mjs';
 import { fitCamera, drawNeighborhood, pointInPolygon } from './neighborhood3d.mjs';
@@ -344,6 +344,23 @@ const STRIPS = 8; // ponytail: 창문을 폭 방향 8조각으로 나눠 조각�
 let roomTransform = null, dragWindow = null;
 const roomLocal = (w, along) => windowPosition({ ...room, center: { x: 0, y: 0 }, rotation: 0 }, w.wall, w.offset + along);
 // 창문을 폭 방향으로 나눈 조각 중 지금 해가 드는 조각들(방 기준 좌표의 양 끝 a, b).
+// 하늘 산란광 격자: 바닥을 25cm 칸으로 나눠 칸마다 창문들이 차지하는 하늘의 몫(skyFactor 합)을 구한다. 해 위치와 무관하므로 창·방이 바뀔 때만 다시 계산.
+const SKY_CELL = .25, INWARD = { south: { x: 0, y: 1 }, north: { x: 0, y: -1 }, east: { x: -1, y: 0 }, west: { x: 1, y: 0 } };
+let skyKey = '', skyGrid = null;
+function skyLight(windows) {
+  const key = JSON.stringify([room.width, room.depth, windows]);
+  if (key === skyKey) return skyGrid;
+  const nx = Math.round(room.width / SKY_CELL), ny = Math.round(room.depth / SKY_CELL), cw = room.width / nx, ch = room.depth / ny, cells = [];
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    const p = { x: -room.width / 2 + (i + .5) * cw, y: -room.depth / 2 + (j + .5) * ch };
+    const value = windows.reduce((s, win) => s + skyFactor(p, roomLocal(win, -win.width / 2), roomLocal(win, win.width / 2), win.sill, win.sill + win.height, INWARD[win.wall]), 0);
+    cells.push({ x0: p.x - cw / 2, y0: p.y - ch / 2, x1: p.x + cw / 2, y1: p.y + ch / 2, value });
+  }
+  skyKey = key; skyGrid = cells; return cells;
+}
+// 칸 밝기(0~1): 1.8×1.2m 창 앞 1m 바닥의 값(약 0.09)을 1로 본다. 밝은 칸은 푸른 흰빛을 덧칠하고 어두운 칸(방 안쪽)은 살짝 어둡게.
+const skyLevel = value => Math.min(1, value / .09);
+const skyFill = (level, dl) => level < .3 ? `rgba(70,58,44,${((.3 - level) / .3 * .22).toFixed(3)})` : `rgba(236,246,255,${((level - .3) / .7 * .6 * dl).toFixed(3)})`;
 function litStrips(windows, list, sun, floor) {
   const strips = [];
   if (sun.altitude <= 0) return strips;
@@ -474,18 +491,43 @@ function drawRoom3d() {
   const holed = s => { path(s.pts); for (const win of windows) if (win.wall === s.wall) { const [a, b] = winEnds(win); path(quad(win, a, b), false); } };
   for (const s of surfaces.filter(s => !near(s))) {
     holed(s); ctx.fillStyle = mixHex('#8a7a66', s.fill ?? '#efe9de', .55 + .45 * dl); ctx.fill('evenodd');
+    if (s.axis === 'z' && s.value === 0 && dl > 0) { // 바닥의 하늘 산란광: 칸을 16단계 밝기로 묶어 한 번씩 칠한다
+      const buckets = Array.from({ length: 16 }, () => []);
+      for (const c of skyLight(windows)) buckets[Math.min(15, Math.floor(skyLevel(c.value) * 16))].push(c);
+      buckets.forEach((cells, k) => {
+        if (!cells.length) return; ctx.beginPath();
+        for (const c of cells) path([{ x: c.x0, y: c.y0, z: 0 }, { x: c.x1, y: c.y0, z: 0 }, { x: c.x1, y: c.y1, z: 0 }, { x: c.x0, y: c.y1, z: 0 }], false);
+        ctx.fillStyle = skyFill((k + .5) / 16, dl); ctx.fill();
+      });
+    }
     path(s.pts); ctx.strokeStyle = '#c8bca8'; ctx.lineWidth = 1; ctx.stroke();
     ctx.save(); holed(s); ctx.clip('evenodd'); ctx.beginPath();
     for (const st of strips) { if (st.win.wall === s.wall) continue; const hit = projectAlong(quad(st.win, st.a, st.b), light, s.axis, s.value); if (hit) path(hit, false); }
-    ctx.fillStyle = 'rgba(255,190,70,.7)'; ctx.fill(); ctx.restore();
+    // 밝기는 빛이 그 면에 닿는 각도의 코사인(람베르트)에 비례: 바닥은 해가 높을수록, 벽은 정면으로 받을수록 밝다.
+    const normal = s.axis === 'z' ? { x: 0, y: 0, z: 1 } : { x: -s.n.x, y: -s.n.y, z: 0 }, cosI = Math.max(0, -dot3(light, normal));
+    ctx.fillStyle = `rgba(255,196,80,${(.3 + .6 * cosI).toFixed(2)})`; ctx.fill(); ctx.restore();
   }
-  // 빛줄기: 창문 조각의 윗변·아랫변에서 처음 닿는 바닥/벽까지 옅게 칠한다.
-  ctx.beginPath();
-  for (const st of strips) for (const z of [st.win.sill, st.win.sill + st.win.height]) {
-    const a = { ...st.a, z }, b = { ...st.b, z };
-    path([a, b, exitPoint(b, light, W, D), exitPoint(a, light, W, D)], false);
+  // 빛줄기: 햇빛은 평행광이라 창문 모양 그대로 비스듬한 기둥(평행육면체)으로 들어온다. 안 가린 창문 조각을 이어 덩어리로 만들고
+  // 기둥의 네 옆면을 그린다. 옆면 끝은 여러 점의 첫 닿는 곳(바닥/벽)을 이어서, 바닥에서 벽으로 꺾이는 모서리도 맞게 자른다.
+  const runs = [];
+  for (const st of strips) { const last = runs[runs.length - 1]; if (last && last.index === st.index && Math.hypot(last.b.x - st.a.x, last.b.y - st.a.y) < 1e-6) last.b = st.b; else runs.push({ index: st.index, win: st.win, a: st.a, b: st.b }); }
+  const SAMPLES = 10;
+  for (const run of runs) {
+    const corners = quad(run.win, run.a, run.b), mid = corners.reduce((m, p) => ({ x: m.x + p.x / 4, y: m.y + p.y / 4, z: m.z + p.z / 4 }), { x: 0, y: 0, z: 0 });
+    const far = exitPoint(mid, light, W, D), [p0] = screen([mid]), [p1] = screen([far]);
+    const glow = p0 && p1 ? ctx.createLinearGradient(p0.x, p0.y, p1.x, p1.y) : null;
+    // 눈이 빛기둥 안에 있으면(눈에서 해 쪽으로 거슬러 가면 이 창 조각을 지나면) 옆면이 화면을 덮으므로 옅게 그린다.
+    const axis = run.win.wall === 'north' || run.win.wall === 'south' ? 'y' : 'x', other = axis === 'y' ? 'x' : 'y', t = light[axis] ? (eye[axis] - run.a[axis]) / light[axis] : -1;
+    const back = { [axis]: run.a[axis], [other]: eye[other] - light[other] * t, z: eye.z - light.z * t };
+    const inBeam = t > 0 && back.z >= run.win.sill && back.z <= run.win.sill + run.win.height && back[other] >= Math.min(run.a[other], run.b[other]) && back[other] <= Math.max(run.a[other], run.b[other]);
+    const k = inBeam ? .3 : 1;
+    if (glow) { glow.addColorStop(0, `rgba(255,226,150,${(.34 * k).toFixed(3)})`); glow.addColorStop(1, `rgba(255,214,120,${(.08 * k).toFixed(3)})`); }
+    corners.forEach((p, i) => {
+      const q = corners[(i + 1) % 4], edge = [];
+      for (let k = SAMPLES; k >= 0; k--) { const t = k / SAMPLES; edge.push(exitPoint({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t, z: p.z + (q.z - p.z) * t }, light, W, D)); }
+      path([p, q, ...edge]); ctx.fillStyle = glow || 'rgba(255,214,120,.2)'; ctx.fill();
+    });
   }
-  ctx.fillStyle = 'rgba(255,214,120,.28)'; ctx.fill();
   windows.forEach((win, i) => {
     const s = surfaces.find(s => s.wall === win.wall); if (near(s)) return;
     const [a, b] = winEnds(win); path(quad(win, a, b)); ctx.strokeStyle = i === settings.selectedWindow ? '#e4783d' : '#173d46'; ctx.lineWidth = 3; ctx.stroke();
@@ -694,7 +736,11 @@ function drawRoom(list, sun, floor) {
   ctx.fillStyle = '#f5f5ee'; ctx.fillRect(0, 0, width, height);
   ctx.fillStyle = '#e8e1d4'; ctx.fillRect(tl.x, tl.y, w, h);
   const windows = settings.windows.map(fitWindow), strips = litStrips(windows, list, sun, floor);
-  const litWindows = new Set(strips.map(s => s.index)).size;
+  const litWindows = new Set(strips.map(s => s.index)).size, dlRoom = daylight(sun);
+  for (const c of dlRoom > 0 ? skyLight(windows) : []) {
+    const p = xy({ x: c.x0, y: c.y1 }), q = xy({ x: c.x1, y: c.y0 }), x0 = Math.round(p.x), y0 = Math.round(p.y); // 정수 픽셀로 맞춰 칸 경계가 겹쳐 줄무늬가 생기지 않게
+    ctx.fillStyle = skyFill(skyLevel(c.value), dlRoom); ctx.fillRect(x0, y0, Math.round(q.x) - x0, Math.round(q.y) - y0);
+  }
   if (strips.length) {
     ctx.save(); ctx.beginPath(); ctx.rect(tl.x, tl.y, w, h); ctx.clip(); ctx.beginPath();
     for (const { win, a, b } of strips) {
@@ -719,7 +765,11 @@ function drawRoom(list, sun, floor) {
   ctx.strokeStyle = '#b95f25'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(c.x - n.x * 12, c.y + n.y * 12); ctx.lineTo(c.x + n.x * 12, c.y - n.y * 12); ctx.stroke();
   ctx.fillStyle = '#b95f25'; ctx.fillText('N', c.x + n.x * 20, c.y - n.y * 20 + 4);
   const sel = windows[settings.selectedWindow];
-  $('roomText').textContent = `창문 ${windows.length}개 · 선택: ${labelBearing(windowBearing(room, sel.wall))} 벽 폭 ${sel.width}m · 지금 햇빛이 드는 창문 ${sun.altitude > 0 ? litWindows : 0}개`;
+  // 빛이 창 벽에서 바닥을 따라 가장 깊이 닿는 곳. 맞은편 벽에 닿는 창이 하나라도 있으면 그렇게 알린다.
+  const reaches = sun.altitude > 0 ? strips.map(({ win, a, b }) => lightReach(win.wall, a, b, win.sill, win.sill + win.height, sun.azimuth - room.rotation, sun.altitude, room.width, room.depth)) : [];
+  const reachText = !reaches.length ? '' : reaches.some(r => r.capped) ? ' · 햇빛이 방을 가로질러 맞은편 벽까지 닿음'
+    : ` · 햇빛이 창에서 바닥으로 최대 ${Math.max(...reaches.map(r => r.reach)).toFixed(1)}m 안쪽까지 들어옴`;
+  $('roomText').textContent = `창문 ${windows.length}개 · 선택: ${labelBearing(windowBearing(room, sel.wall))} 벽 폭 ${sel.width}m · 지금 햇빛이 드는 창문 ${sun.altitude > 0 ? litWindows : 0}개${reachText}`;
   $('deleteWindow').disabled = windows.length < 2;
 }
 function roomHit(event) {
