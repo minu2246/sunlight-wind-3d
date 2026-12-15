@@ -23,7 +23,8 @@ const server = http.createServer(async (req, res) => {
   // 지도 지형 면용 맨땅 고도 타일(건물 봉우리를 지운 Terrarium PNG)
   const dem = url.pathname.match(/^\/api\/terrain\/(\d+)\/(\d+)\/(\d+)\.png$/);
   if (dem) {
-    try { res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=86400' }).end(await bareTerrainTile(dem[1], dem[2], dem[3])); }
+    // 타일을 먼저 만든 뒤 헤더를 보낸다(실패 때 헤더를 두 번 보내 서버가 죽지 않게).
+    try { const png = await bareTerrainTile(dem[1], dem[2], dem[3]); res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=86400' }).end(png); }
     catch (error) { res.writeHead(/입력/.test(error.message) ? 400 : 502).end(); }
     return;
   }
