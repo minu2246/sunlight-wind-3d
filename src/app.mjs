@@ -4,6 +4,7 @@ import { normalizeBuildings, estimateMissingHeights, geojsonCenter, pickHomeBuil
 import { fitCamera, drawNeighborhood, pointInPolygon } from './neighborhood3d.mjs';
 import { facadeColor, createRealMap } from './map3d.mjs';
 import { SEASONS, SECTOR_NAMES, windowWind, roomVentilation, windGrade, draftShare, windPeriod, prevailing, windAtHeight, windHotspots } from './wind.mjs';
+import { encodeShare, decodeShare } from './share.mjs';
 import { flowSetup, streamlines, passBy, seeded, lengths, pointAt } from './windflow.mjs';
 
 const $ = id => document.getElementById(id);
@@ -16,6 +17,7 @@ let roomAnchor = null; // 클릭한 외벽 안쪽에 붙인 방 중심. 없으�
 let mapTransform = null; // 2D 위치도 화면 좌표 → 지역 좌표 변환용
 let mapZoom = 4; // 2D 위치도 배율. 1 = 불러온 건물 전체, 기본은 방 주변 확대
 let searchResults = [];
+let currentPlace = null; // 공유 링크에 담을 마지막으로 불러온 장소
 let requestVersion = 0;
 let realMap = null;
 async function json(url) {
@@ -49,7 +51,7 @@ async function loadPlace(place) {
   try {
     const result = await json(`/api/buildings?lat=${encodeURIComponent(place.lat)}&lon=${encodeURIComponent(place.lon)}`);
     if (version !== requestVersion) return;
-    site.latitude = place.lat; site.longitude = place.lon; syncVworld();
+    site.latitude = place.lat; site.longitude = place.lon; currentPlace = place; syncVworld();
     loadWind(place.lat, place.lon);
     selectBuildings(result, place.name, place.pnu);
   } catch (error) { if (version === requestVersion) $('dataStatus').textContent = `건물 불러오기 실패: ${error.message}`; }
@@ -58,6 +60,7 @@ $('placeForm').addEventListener('submit', async event => {
   event.preventDefault();
   const version = ++requestVersion;
   $('dataStatus').textContent = '장소를 검색하는 중…';
+  if (location.hash) history.replaceState(null, '', location.pathname + location.search); // 새로 검색하면 이전 공유 상태를 주소에서 지운다
   try {
     const result = await json(`/api/places?q=${encodeURIComponent($('placeQuery').value.trim())}`);
     if (version !== requestVersion) return;
@@ -924,3 +927,38 @@ async function initializeRealMap() {
   }
 }
 initializeRealMap();
+
+// 공유 링크: 현재 화면 상태를 주소 #s=…에 담아 복사하고, 그런 주소로 열면 같은 장소를 불러와 되살린다.
+// 내 건물은 id 대신 건물 안쪽의 한 점(장소 기준 m)으로 저장한다. id는 자료 순서에 따라 바뀔 수 있다.
+function homePoint() {
+  const home = importedBuildings?.find(b => b.id === homeId);
+  if (!home) return null;
+  const f = home.footprint, n = f.length;
+  const candidates = [{ x: f.reduce((s, v) => s + v.x, 0) / n, y: f.reduce((s, v) => s + v.y, 0) / n }, ...f.map((v, i) => { const w = f[(i + 2) % n]; return { x: (v.x + w.x) / 2, y: (v.y + w.y) / 2 }; })];
+  return candidates.find(p => { const pick = pickHomeBuilding(importedBuildings, p); return !pick.provisional && pick.building.id === homeId; }) || null;
+}
+$('shareLink').addEventListener('click', async () => {
+  if (!currentPlace) { $('shareStatus').textContent = '먼저 장소를 검색하세요. 공유 링크는 검색한 장소를 기준으로 만듭니다.'; return; }
+  const url = `${location.origin}${location.pathname}#s=${encodeShare({ place: currentPlace, home: homePoint(), anchor: roomAnchor, settings })}`;
+  history.replaceState(null, '', url);
+  try { await navigator.clipboard.writeText(url); $('shareStatus').textContent = '링크를 복사했습니다. 이 링크를 열면 같은 장소·건물·창문·층수·날짜·시간으로 열립니다.'; }
+  catch { $('shareStatus').textContent = '자동 복사가 막혀 있습니다. 브라우저 주소창의 주소를 복사해 공유하세요.'; }
+});
+async function restoreShare() {
+  const code = new URLSearchParams(location.hash.slice(1)).get('s');
+  if (!code) return;
+  const state = decodeShare(code);
+  if (!state) { $('dataStatus').textContent = '공유 링크를 읽지 못했습니다. 링크가 잘리지 않았는지 확인하세요.'; return; }
+  const s = state.settings;
+  if (s.windows.length) { settings.windows = s.windows.map(fitWindow); settings.selectedWindow = s.selectedWindow ?? 0; initWindows(); }
+  for (const id of ['rotation', 'floor', 'minute', 'date']) if (s[id] !== undefined) { $(id).value = s[id]; settings[id] = $(id).value || settings[id]; }
+  $('placeQuery').value = state.place.name; searchResults = [state.place];
+  $('placeResults').replaceChildren(new Option(state.place.name, '0')); $('placeResults').disabled = false;
+  await loadPlace(state.place);
+  if (currentPlace !== state.place || !importedBuildings) return;
+  const pick = state.home && pickHomeBuilding(importedBuildings, state.home);
+  if (pick && !pick.provisional) { homeId = pick.building.id; provisionalId = null; $('homeBuilding').value = homeId; roomAnchor = state.anchor; }
+  render();
+  $('dataStatus').textContent += pick && !pick.provisional ? ' · 공유 링크의 설정을 불러왔습니다.' : ' · 공유 링크의 설정을 불러왔지만 저장된 건물을 찾지 못해 내 건물은 다시 선택해야 합니다.';
+}
+restoreShare();

@@ -1,0 +1,30 @@
+// 화면 상태(장소·내 건물·방 위치·창문·층수·날짜·시간)를 URL 해시(#s=…)에 담고 되살린다.
+// 서버에는 아무것도 저장하지 않는다. 링크는 누구나 만들 수 있으므로 되살릴 때 모든 값을 검사한다.
+const b64url = bytes => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64url = text => Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+const num = (v, min, max) => { v = Number(v); return Number.isFinite(v) && v >= min && v <= max ? v : undefined; };
+const point = p => p && num(p.x, -1000, 1000) !== undefined && num(p.y, -1000, 1000) !== undefined ? { x: +p.x, y: +p.y } : null;
+const round = p => p && { x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10 };
+
+export function encodeShare({ place, home, anchor, settings }) {
+  const s = { rotation: +settings.rotation, floor: +settings.floor, minute: +settings.minute, date: settings.date, selectedWindow: settings.selectedWindow,
+    windows: settings.windows.map(w => ({ wall: w.wall, width: w.width, height: w.height, sill: w.sill, offset: Math.round(w.offset * 100) / 100 })) };
+  const state = { v: 1, p: { n: place.name, lat: place.lat, lon: place.lon, pnu: place.pnu || undefined }, h: round(home), a: round(anchor), s };
+  return b64url(new TextEncoder().encode(JSON.stringify(state)));
+}
+
+export function decodeShare(text) {
+  let raw;
+  try { raw = JSON.parse(new TextDecoder().decode(unb64url(String(text)))); } catch { return null; }
+  const p = raw?.p, lat = num(p?.lat, -90, 90), lon = num(p?.lon, -180, 180);
+  if (raw?.v !== 1 || lat === undefined || lon === undefined) return null;
+  const s = raw.s || {}, walls = ['south', 'east', 'west', 'north'];
+  const windows = Array.isArray(s.windows) ? s.windows.slice(0, 12).filter(w => walls.includes(w?.wall))
+    .map(w => ({ wall: w.wall, width: num(w.width, .3, 6) ?? 1.8, height: num(w.height, .3, 2.8) ?? 1.2, sill: num(w.sill, 0, 2.5) ?? .9, offset: num(w.offset, -10, 10) ?? 0 })) : [];
+  return {
+    place: { name: String(p.n || `${lat},${lon}`).slice(0, 120), lat, lon, pnu: /^\d{19}$/.test(p.pnu) ? p.pnu : undefined },
+    home: point(raw.h), anchor: point(raw.a),
+    settings: { rotation: num(s.rotation, -180, 180), floor: num(s.floor, 1, 60), minute: num(s.minute, 0, 1435),
+      date: /^\d{4}-\d{2}-\d{2}$/.test(s.date) ? s.date : undefined, windows, selectedWindow: num(s.selectedWindow, 0, 11) }
+  };
+}
