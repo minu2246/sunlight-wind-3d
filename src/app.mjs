@@ -2,7 +2,7 @@ import { WALLS, add, scale, direction, rotate, windowPosition, windowBearing, re
 import { FURNITURE, MAX_FURNITURE, furnitureBox, furnitureParts, partPoint, partCorners, insideFurniture, keepInside, sanitizeFurniture } from './furniture.mjs';
 import { solarPosition, dailyIntervals, solsticeVerdict } from './solar.mjs';
 import { normalizeBuildings, estimateMissingHeights, geojsonCenter, pickHomeBuilding, toLocal, wallAnchor, wallHit } from './geodata.mjs';
-import { fitCamera, drawNeighborhood, pointInPolygon } from './neighborhood3d.mjs';
+import { fitCamera, drawNeighborhood, pointInPolygon, PYEONG, polygonArea, cornersOutside } from './neighborhood3d.mjs';
 import { facadeColor, createRealMap } from './map3d.mjs';
 import { SEASONS, SECTOR_NAMES, windowWind, roomVentilation, windGrade, draftShare, windPeriod, prevailing, windAtHeight, windHotspots } from './wind.mjs';
 import { encodeShare, decodeShare } from './share.mjs';
@@ -330,6 +330,14 @@ function canvas(id) {
   const ctx = element.getContext('2d'); ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
   return { ctx, width, height };
 }
+// 방 평수와 내 건물 한 층 바닥 넓이(윤곽 넓이), 방 모서리가 건물 밖으로 벗어난 개수.
+function roomFitText(home) {
+  const pyeong = (room.width * room.depth / PYEONG).toFixed(1);
+  if (!home) return { pyeong, outside: 0, text: `방 ${pyeong}평(${(room.width * room.depth).toFixed(1)}㎡)` };
+  const area = polygonArea(home.footprint), outside = cornersOutside(rectangle(0, 0, room.width, room.depth).map(p => add(rotate(p, room.rotation), room.center)), home.footprint);
+  return { pyeong, outside, text: `방 ${pyeong}평(${(room.width * room.depth).toFixed(1)}㎡) · 건물 한 층 약 ${(area / PYEONG).toFixed(0)}평(${area.toFixed(0)}㎡)${outside ? ` · ⚠ 방 모서리 ${outside}곳이 건물 밖으로 벗어남(방 크기를 줄이거나 외벽을 다시 클릭해 위치를 맞추세요)` : ''}` };
+}
+
 function drawMap(list, bearing, position, sun) {
   const { ctx, width, height } = canvas('map');
   const home = importedBuildings?.find(building => building.id === homeId);
@@ -359,7 +367,11 @@ function drawMap(list, bearing, position, sun) {
     ctx.strokeStyle = b === home ? '#fff' : 'rgba(23,61,70,.75)'; ctx.fillStyle = b === home ? '#b95f25' : '#fff';
     ctx.strokeText(b.label, c.x, c.y - 13); ctx.fillText(b.label, c.x, c.y - 13);
   }
-  polygon(rectangle(0,0,room.width,room.depth).map(p=>add(rotate(p,room.rotation),room.center)), '#173d46', '#fff');
+  const roomCorners = rectangle(0,0,room.width,room.depth).map(p=>add(rotate(p,room.rotation),room.center));
+  polygon(roomCorners, '#173d46', '#fff');
+  // 방 평수, 내 건물 밖으로 벗어나면 빨간 점선과 경고.
+  const fit = roomFitText(home);
+  if (fit.outside) { ctx.save(); ctx.setLineDash([5, 4]); ctx.lineWidth = 2.5; ctx.strokeStyle = '#d6452b'; ctx.beginPath(); roomCorners.map(xy).forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)); ctx.closePath(); ctx.stroke(); ctx.restore(); }
   // 창문 방향 화살표: 확대 배율과 관계없이 화면에서 70px 길이, 흰 테두리로 건물 위에서도 보이게.
   const p = xy(position);
   ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(rad(bearing));
@@ -370,6 +382,10 @@ function drawMap(list, bearing, position, sun) {
   ctx.strokeStyle = '#e76131'; ctx.lineWidth = 6; shaft(); ctx.fillStyle = '#e76131'; head(); ctx.fill();
   ctx.beginPath(); ctx.arc(0, 0, 6, 0, Math.PI * 2); ctx.fill(); ctx.lineWidth = 2.5; ctx.strokeStyle = '#fff'; ctx.stroke();
   ctx.restore();
+  // 평수 글자는 화살표 위에
+  { ctx.save(); const c = xy(room.center), text = fit.outside ? `방 ${fit.pyeong}평 · 건물 밖으로 벗어남` : `방 ${fit.pyeong}평`;
+    ctx.font = '700 12px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.lineWidth = 3.5; ctx.strokeStyle = '#fff'; ctx.fillStyle = fit.outside ? '#c0341d' : '#173d46';
+    ctx.strokeText(text, c.x, c.y + 22); ctx.fillText(text, c.x, c.y + 22); ctx.restore(); }
   const tip = { x: p.x + Math.sin(rad(bearing)) * 88, y: p.y - Math.cos(rad(bearing)) * 88 };
   ctx.font = 'bold 12px sans-serif'; ctx.textAlign = 'center'; ctx.lineWidth = 4; ctx.strokeStyle = '#fff'; ctx.fillStyle = '#b4471c';
   ctx.strokeText(`창 방향 ${labelBearing(bearing)}`, tip.x, tip.y + 4); ctx.fillText(`창 방향 ${labelBearing(bearing)}`, tip.x, tip.y + 4);
@@ -982,7 +998,7 @@ function drawRoom(list, sun, floor) {
   const reaches = sun.altitude > 0 ? strips.map(({ win, a, b }) => lightReach(win.wall, a, b, win.sill, win.sill + win.height, sun.azimuth - room.rotation, sun.altitude, room.width, room.depth)) : [];
   const reachText = !reaches.length ? '' : reaches.some(r => r.capped) ? ' · 햇빛이 방을 가로질러 맞은편 벽까지 닿음'
     : ` · 햇빛이 창에서 바닥으로 최대 ${Math.max(...reaches.map(r => r.reach)).toFixed(1)}m 안쪽까지 들어옴`;
-  $('roomText').textContent = `창문 ${windows.length}개 · 선택: ${labelBearing(windowBearing(room, sel.wall))} 벽 폭 ${sel.width}m · 지금 햇빛이 드는 창문 ${sun.altitude > 0 ? litWindows : 0}개${reachText}`;
+  $('roomText').textContent = `${roomFitText(importedBuildings?.find(building => building.id === homeId)).text} · 창문 ${windows.length}개 · 선택: ${labelBearing(windowBearing(room, sel.wall))} 벽 폭 ${sel.width}m · 지금 햇빛이 드는 창문 ${sun.altitude > 0 ? litWindows : 0}개${reachText}`;
   $('deleteWindow').disabled = windows.length < 2;
 }
 function roomHit(event) {

@@ -28,6 +28,19 @@ export function fitCamera(buildings, width, height, view = {}) {
     azimuth: view.azimuth ?? -35, pitch, scale: scale * (view.zoom ?? 1), pan: view.pan ?? { x: 0, y: 0 }, radius };
 }
 
+// 평(坪) = 3.3058㎡. 다각형 넓이(신발끈 공식, ㎡).
+export const PYEONG = 400 / 121;
+export const polygonArea = vertices => Math.abs(vertices.reduce((s, a, i) => { const b = vertices[(i + 1) % vertices.length]; return s + a.x * b.y - b.x * a.y; }, 0)) / 2;
+
+// 방 네 모서리 중 건물 윤곽 밖으로 벗어난 개수. 벽에 붙인 방은 모서리가 윤곽선 위에 놓이므로 선에서 tolerance(m) 안이면 안으로 본다.
+// ponytail: 모서리만 본다(오목한 건물에서 방 변이 패인 곳을 가로지르는 경우는 못 잡음). 필요하면 변 교차 검사 추가.
+export function cornersOutside(corners, footprint, tolerance = .3) {
+  const nearEdge = p => footprint.some((a, i) => { const b = footprint[(i + 1) % footprint.length], dx = b.x - a.x, dy = b.y - a.y;
+    const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)));
+    return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy) <= tolerance; });
+  return corners.filter(p => !pointInPolygon(p, footprint) && !nearEdge(p)).length;
+}
+
 export function pointInPolygon(point, vertices) {
   let inside = false;
   for (let i = 0, j = vertices.length - 1; i < vertices.length; j = i++) {
