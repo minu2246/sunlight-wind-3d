@@ -67,3 +67,20 @@ details.howto.guide>summary:hover{background:#ffe9c4}
 .room-tools input{padding:8px 9px;border:1px solid #d7e1df;font:inherit;margin-top:4px;background:#fff}
 .room-tools select{margin-top:4px;padding:8px 9px}
 .furniture-size{display:inline-flex;gap:8px;align-items:end;padding-left:12px;border-left:1px solid var(--line)}.furniture-size input{width:64px}
+/* 03 창문 줄: 벽·창 크기·방향 카드를 한 줄에 */
+.window-tools,.room-tools{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:end;margin:4px 0 10px}
+.window-tools{padding:12px 14px;background:var(--wind-soft);border:1px solid #d6e8f1;border-radius:14px}
+.tools-title{align-self:center;font-size:12px;font-weight:800;color:var(--wind-deep);min-width:42px}
+.room-tools .tools-title{color:var(--sun-deep)}
+.window-tools label{font-size:12px}
+.window-tools select{width:auto;margin-top:4px;padding:8px 9px}
+.window-tools .window-size{display:flex;gap:8px}
+.window-tools .window-size input{width:72px;margin-top:4px;padding:8px 9px}
+.direction-card.compact{margin:0 0 0 auto;padding:8px 14px;border-radius:12px;display:flex;align-items:baseline;gap:10px}
+.direction-card.compact span{font-size:11px}
+.direction-card.compact strong{font-size:17px;margin:0}
+.direction-card.compact p{display:none}
+.window-tools label,.window-tools .window-size label,.furniture-size label{display:flex;flex-direction:column;gap:2px;font-size:12px}
+.window-tools .window-size label input{width:72px}
+.furniture-size{border-left:0;padding-left:0}
+.furniture-size::before{content:"선택한 가구 크기";align-self:center;font-size:12px;font-weight:700;color:var(--muted)}
