@@ -14,6 +14,7 @@ const site = { latitude: 37.5665, longitude: 126.978 };
 let importedBuildings = null, terrain = null; // terrain: 지형 고도(주소 지반고, 방위별 단면). 없으면 평지로 계산
 let homeId = null;
 let provisionalId = null; // 주소 건물로 확인되지 않은 자동 선택 건물
+const FURNITURE_SHOWN = 3; let furnitureListOpen = false; // 가구 햇빛 목록: 접었을 때 보이는 줄 수, 펼침 여부
 let roomAnchor = null; // 클릭한 외벽 안쪽에 붙인 방 중심. 없으면 건물 중심에 임시 배치
 let mapTransform = null; // 2D 위치도 화면 좌표 → 지역 좌표 변환용
 let mapZoom = 4; // 2D 위치도 배율. 1 = 불러온 건물 전체, 기본은 방 주변 확대
@@ -975,8 +976,15 @@ function drawRoom(list, sun, floor) {
     const total = spans.reduce((t, s) => t + s.end - s.start, 0), li = document.createElement('li');
     li.innerHTML = `<strong>${FURNITURE[f.type].name}</strong> · ${furnitureNow[i] > 0 ? `<span class="lit">지금 햇빛 듦(윗면 ${Math.round(furnitureNow[i] * 100)}%)</span>` : '지금 직사광 없음'} · 오늘 ${spans.length ? `${spans.map(s => `${formatMinute(s.start)}–${formatMinute(Math.min(s.end, 1435))}`).join(', ')} (${Math.floor(total / 60) ? `${Math.floor(total / 60)}시간 ` : ''}${total % 60}분)` : '직사광 없음'}`;
     if (i === selectedFurniture) li.style.fontWeight = '600';
+    if (i >= FURNITURE_SHOWN && i !== selectedFurniture) li.className = 'extra'; // 접었을 때 숨김(선택한 가구는 늘 보임)
     return li;
   }));
+  // 가구가 많으면 처음 몇 개만 보이고 나머지는 더보기로 접는다.
+  const hidden = settings.furniture.filter((_, i) => i >= FURNITURE_SHOWN && i !== selectedFurniture).length;
+  $('furnitureList').classList.toggle('collapsed', !furnitureListOpen);
+  if (hidden) { const li = document.createElement('li'), b = document.createElement('button'); li.className = 'more'; b.type = 'button';
+    b.textContent = furnitureListOpen ? '접기' : `더보기 (${hidden}개)`; b.onclick = () => { furnitureListOpen = !furnitureListOpen; render(); };
+    li.append(b); $('furnitureList').append(li); }
   $('rotateFurniture').disabled = $('deleteFurniture').disabled = selectedFurniture < 0;
   $('addFurniture').disabled = settings.furniture.length >= MAX_FURNITURE;
   lastRoom = { windows, strips, sun, list, floor, parts, shadows, furnitureNow }; drawRoom3d();
