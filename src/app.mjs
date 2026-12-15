@@ -594,7 +594,9 @@ room3d.addEventListener('keydown', event => {
   event.preventDefault(); if (step[1]) roomCam.look += step[1]; else moveInside(step[0], 0); drawRoom3d();
 });
 room3d.addEventListener('pointerdown', event => {
-  if (event.button !== 0) return; // 창문 추가·이동은 왼쪽 버튼(터치·펜 포함)만
+  // 우클릭 드래그 = 시야만 돌리기(창문 추가·이동 안 함). 창문 조작은 왼쪽 버튼(터치·펜 포함)만
+  if (event.button === 2) { room3dDrag = { x: event.clientX, y: event.clientY, moved: false, wallHit: null }; room3d.setPointerCapture(event.pointerId); return; }
+  if (event.button !== 0) return;
   const hit = pick3d(event);
   const index = hit ? settings.windows.findIndex(w => w.wall === hit.wall && Math.abs(w.offset - hit.offset) <= w.width / 2 + .1 && hit.z >= w.sill - .1 && hit.z <= w.sill + w.height + .1) : -1;
   room3d.focus({ preventScroll: true });
