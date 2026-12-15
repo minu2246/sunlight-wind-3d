@@ -108,8 +108,8 @@ export async function createRealMap({ container, onSelect, onStatus }) {
     });
   });
   const label = map.getStyle().layers.find(layer => layer.type === 'symbol' && layer.layout?.['text-field'])?.id;
-  // 지형: AWS 공개 Terrarium 고도 타일(키 불필요). 건물·화살표·창문 선은 지형 위에 얹힌다. 지면 음영(hillshade)으로 높낮이를 보이게 한다.
-  const dem = { type: 'raster-dem', tiles: ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'], encoding: 'terrarium', tileSize: 256, maxzoom: 15,
+  // 지형: AWS 공개 Terrarium 고도 타일(키 불필요)을 서버가 걸러(건물 봉우리 제거, place-data.bareTerrainTile) 준다. 평지 도로가 고층 밀집지에서 언덕처럼 솟지 않게. 건물·화살표·창문 선은 지형 위에 얹힌다. 지면 음영(hillshade)으로 높낮이를 보이게 한다.
+  const dem = { type: 'raster-dem', tiles: [`${location.origin}/api/terrain/{z}/{x}/{y}.png`], encoding: 'terrarium', tileSize: 256, maxzoom: 13,
     attribution: '<a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Terrain: Tilezen/AWS</a>' };
   map.addSource('terrain-dem', dem);
   map.addSource('hillshade-dem', dem);
