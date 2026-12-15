@@ -100,3 +100,30 @@ test('건물통합정보의 겹치는 중복 윤곽을 정리한다', async () =
   ]).map(f => f.properties.bld_nm || '-');
   assert.deepEqual(kept, ['연호빌딩', '광화문G스퀘어', '청사', '포디엄', '탑동', '-']);
 });
+
+test('기상청 ASOS 실측 바람: 가까운 관측소를 고르고 쪽 나눔을 이어 받으며, 실패하면 ERA5로 대신한다', async () => {
+  const { windClimate, nearestAsos } = await import('../src/place-data.mjs');
+  assert.equal(nearestAsos(36.30, 127.33).name, '대전'); // 대전 서구 관저동
+  const seen = [];
+  const kma = async url => {
+    const u = new URL(url); seen.push(u.searchParams.get('pageNo') + '@' + u.searchParams.get('startDt'));
+    const year = u.searchParams.get('startDt').slice(0, 4), page = Number(u.searchParams.get('pageNo'));
+    const items = Array.from({ length: page < 2 ? 999 : 800 }, (_, i) => ({ tm: `${year}-01-01 ${String(i % 24).padStart(2, '0')}:00`, ws: '3.1', wd: '320' }));
+    return new Response(JSON.stringify({ response: { header: { resultCode: '00', resultMsg: 'NORMAL_SERVICE' }, body: { totalCount: 1799, items: { item: items } } } }));
+  };
+  const asos = await windClimate(36.30, 127.33, { kmaKey: 'a+b/c==', fetcher: kma, now: new Date('2026-06-01') });
+  assert.equal(asos.source, 'kma-asos');
+  assert.equal(asos.station.id, 133);
+  assert.equal(asos.years, '2021–2025');
+  assert.equal(asos.hours, 5 * 1799);
+  assert.equal(seen.length, 10); // 연 2쪽 × 5년
+  const winter = asos.seasons.find(s => s.id === 'winter');
+  assert.ok(winter.sectors[14].freq > .99); // 320° → 북서
+  // 인증 오류(XML 응답)면 ERA5로 대신하고 이유를 남긴다
+  const bad = async url => url.includes('data.go.kr') ? new Response('<OpenAPI_ServiceResponse>SERVICE_KEY_IS_NOT_REGISTERED_ERROR</OpenAPI_ServiceResponse>')
+    : new Response(JSON.stringify({ hourly: { time: ['2025-01-01T00:00'], wind_speed_10m: [2], wind_direction_10m: [180] } }));
+  const era = await windClimate(35.0, 127.0, { kmaKey: 'k', fetcher: bad, now: new Date('2026-06-01') });
+  assert.equal(era.source, 'open-meteo-era5');
+  assert.match(era.fallback, /인증 오류/);
+  assert.ok(!JSON.stringify(era).includes('serviceKey'));
+});

@@ -805,7 +805,9 @@ function drawWind(windows, list, floor) {
   }));
   const drafty = id === 'winter' ? results.map((r, i) => [windows[i], draftShare(r, season)]).filter(([, share]) => share >= .15) : [];
   $('windNote').textContent = (drafty.length ? `⚠ 겨울 찬바람: ${drafty.map(([w, s]) => `${facing(w)} 창(${pct(s)})`).join(', ')}이 북서~북풍을 정면으로 받습니다. 외풍과 결로에 주의하세요. ` : '')
-    + `자료: Open-Meteo 과거 기상(ERA5 재분석) ${windData.years} 시간별 10m 바람, 격자 ${windData.latitude}, ${windData.longitude}. 수 km 격자라 골목 바람·빌딩풍은 반영되지 않습니다.`;
+    + (windData.source === 'kma-asos'
+      ? `자료: 기상청 종관기상관측(ASOS) ${windData.station.name}(${windData.station.id}) 지점 실측, ${windData.years} 시간별 10m 바람 ${windData.hours.toLocaleString()}시간. 이 위치에서 ${windData.station.distanceKm}km 떨어진 관측소라 골목 바람·빌딩풍과 지형 차이는 반영되지 않습니다.`
+      : `자료: Open-Meteo 과거 기상(ERA5 재분석) ${windData.years} 시간별 10m 바람, 격자 ${windData.latitude}, ${windData.longitude}. 수 km 격자라 골목 바람·빌딩풍은 반영되지 않습니다.${windData.fallback ? ` (기상청 실측 자료를 쓰지 못함: ${windData.fallback})` : ''}`);
 }
 function render(){
   room.rotation=Number(settings.rotation);
