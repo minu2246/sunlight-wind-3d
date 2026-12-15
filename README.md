@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/readme-banner.svg" alt="SUNLIGHT & WIND project banner" width="100%" /></p>
+
 # 햇빛·바람 3D 앱
 
 주소 기반 일조·환기 추천 앱의 첫 기술 검증 프로젝트입니다. [제품/기술 명세 v0.1](docs/spec-v0.1.md)을 기준으로 개발합니다.
