@@ -123,3 +123,18 @@ export function rectangle(cx, cy, width, depth) {
     { x: cx + width / 2, y: cy + depth / 2 }, { x: cx - width / 2, y: cy + depth / 2 }
   ];
 }
+
+// 하늘 산란광: 바닥의 한 점 p(z=0)에서 창문(벽의 a–b, 높이 sill~top)이 차지하는 하늘의 몫(형태계수, 0~1).
+// 창을 작은 조각으로 나눠 cosθ바닥·cosθ창/(πr²)·면적을 더한다. 하늘 밝기가 고르다고 보면 바닥 밝기는 이 값에 비례한다.
+// inward: 창에서 방 안쪽을 향하는 단위 벡터. ponytail: 창밖 건물에 가린 하늘은 빼지 않는다(밝게 나올 수 있음). 필요하면 조각마다 차폐 검사.
+export function skyFactor(p, a, b, sill, top, inward, nu = 6, nv = 4) {
+  const du = 1 / nu, dv = 1 / nv, area = Math.hypot(b.x - a.x, b.y - a.y) * (top - sill) * du * dv;
+  let sum = 0;
+  for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) {
+    const t = (i + .5) * du, z = sill + (top - sill) * (j + .5) * dv;
+    const v = { x: a.x + (b.x - a.x) * t - p.x, y: a.y + (b.y - a.y) * t - p.y, z };
+    const r2 = v.x * v.x + v.y * v.y + v.z * v.z, r = Math.sqrt(r2), cosWin = -(v.x * inward.x + v.y * inward.y) / r;
+    if (cosWin > 0) sum += (v.z / r) * cosWin / (Math.PI * r2) * area;
+  }
+  return sum;
+}

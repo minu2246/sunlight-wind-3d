@@ -103,3 +103,12 @@ test('햇빛이 방 안 바닥으로 들어오는 깊이', async () => {
   assert.ok(Math.abs(lightReach('south', a, b, .95, 2.15, 149.3, 75.4, 6, 5).reach - .48) < .05); // 하지 정오
   assert.deepEqual(lightReach('south', a, b, .95, 2.15, 180, 10, 6, 5), { reach: 5, capped: true }); // 낮은 해 → 맞은편 벽
 });
+
+test('하늘 산란광은 창 가까운 바닥일수록 크고 창 뒤쪽은 0', async () => {
+  const { skyFactor } = await import('../src/geometry.mjs');
+  const a = { x: -.9, y: 0 }, b = { x: .9, y: 0 }, inward = { x: 0, y: 1 }; // y=0 벽의 1.8×1.2m 창, 방은 y>0
+  const near = skyFactor({ x: 0, y: .5 }, a, b, .9, 2.1, inward), far = skyFactor({ x: 0, y: 4 }, a, b, .9, 2.1, inward);
+  assert.ok(near > far * 3 && far > 0, `${near} ${far}`);
+  assert.equal(skyFactor({ x: 0, y: -1 }, a, b, .9, 2.1, inward), 0);
+  assert.ok(near < .5); // 수직 창이 바닥 한 점에서 차지하는 몫은 절반보다 작다
+});

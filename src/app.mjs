@@ -1,4 +1,4 @@
-import { WALLS, add, scale, direction, rotate, windowPosition, windowBearing, rectangle, directSunAt, firstBuildingHit, rad, floorPatch, projectAlong, exitPoint, lightReach } from './geometry.mjs';
+import { WALLS, add, scale, direction, rotate, windowPosition, windowBearing, rectangle, directSunAt, firstBuildingHit, rad, floorPatch, projectAlong, exitPoint, lightReach, skyFactor } from './geometry.mjs';
 import { solarPosition, dailyIntervals, solsticeVerdict } from './solar.mjs';
 import { normalizeBuildings, estimateMissingHeights, geojsonCenter, pickHomeBuilding, toLocal, wallAnchor, wallHit } from './geodata.mjs';
 import { fitCamera, drawNeighborhood, pointInPolygon } from './neighborhood3d.mjs';
@@ -344,6 +344,23 @@ const STRIPS = 8; // ponytail: 창문을 폭 방향 8조각으로 나눠 조각�
 let roomTransform = null, dragWindow = null;
 const roomLocal = (w, along) => windowPosition({ ...room, center: { x: 0, y: 0 }, rotation: 0 }, w.wall, w.offset + along);
 // 창문을 폭 방향으로 나눈 조각 중 지금 해가 드는 조각들(방 기준 좌표의 양 끝 a, b).
+// 하늘 산란광 격자: 바닥을 25cm 칸으로 나눠 칸마다 창문들이 차지하는 하늘의 몫(skyFactor 합)을 구한다. 해 위치와 무관하므로 창·방이 바뀔 때만 다시 계산.
+const SKY_CELL = .25, INWARD = { south: { x: 0, y: 1 }, north: { x: 0, y: -1 }, east: { x: -1, y: 0 }, west: { x: 1, y: 0 } };
+let skyKey = '', skyGrid = null;
+function skyLight(windows) {
+  const key = JSON.stringify([room.width, room.depth, windows]);
+  if (key === skyKey) return skyGrid;
+  const nx = Math.round(room.width / SKY_CELL), ny = Math.round(room.depth / SKY_CELL), cw = room.width / nx, ch = room.depth / ny, cells = [];
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    const p = { x: -room.width / 2 + (i + .5) * cw, y: -room.depth / 2 + (j + .5) * ch };
+    const value = windows.reduce((s, win) => s + skyFactor(p, roomLocal(win, -win.width / 2), roomLocal(win, win.width / 2), win.sill, win.sill + win.height, INWARD[win.wall]), 0);
+    cells.push({ x0: p.x - cw / 2, y0: p.y - ch / 2, x1: p.x + cw / 2, y1: p.y + ch / 2, value });
+  }
+  skyKey = key; skyGrid = cells; return cells;
+}
+// 칸 밝기(0~1): 1.8×1.2m 창 앞 1m 바닥의 값(약 0.09)을 1로 본다. 밝은 칸은 푸른 흰빛을 덧칠하고 어두운 칸(방 안쪽)은 살짝 어둡게.
+const skyLevel = value => Math.min(1, value / .09);
+const skyFill = (level, dl) => level < .3 ? `rgba(70,58,44,${((.3 - level) / .3 * .22).toFixed(3)})` : `rgba(236,246,255,${((level - .3) / .7 * .6 * dl).toFixed(3)})`;
 function litStrips(windows, list, sun, floor) {
   const strips = [];
   if (sun.altitude <= 0) return strips;
@@ -474,6 +491,15 @@ function drawRoom3d() {
   const holed = s => { path(s.pts); for (const win of windows) if (win.wall === s.wall) { const [a, b] = winEnds(win); path(quad(win, a, b), false); } };
   for (const s of surfaces.filter(s => !near(s))) {
     holed(s); ctx.fillStyle = mixHex('#8a7a66', s.fill ?? '#efe9de', .55 + .45 * dl); ctx.fill('evenodd');
+    if (s.axis === 'z' && s.value === 0 && dl > 0) { // 바닥의 하늘 산란광: 칸을 16단계 밝기로 묶어 한 번씩 칠한다
+      const buckets = Array.from({ length: 16 }, () => []);
+      for (const c of skyLight(windows)) buckets[Math.min(15, Math.floor(skyLevel(c.value) * 16))].push(c);
+      buckets.forEach((cells, k) => {
+        if (!cells.length) return; ctx.beginPath();
+        for (const c of cells) path([{ x: c.x0, y: c.y0, z: 0 }, { x: c.x1, y: c.y0, z: 0 }, { x: c.x1, y: c.y1, z: 0 }, { x: c.x0, y: c.y1, z: 0 }], false);
+        ctx.fillStyle = skyFill((k + .5) / 16, dl); ctx.fill();
+      });
+    }
     path(s.pts); ctx.strokeStyle = '#c8bca8'; ctx.lineWidth = 1; ctx.stroke();
     ctx.save(); holed(s); ctx.clip('evenodd'); ctx.beginPath();
     for (const st of strips) { if (st.win.wall === s.wall) continue; const hit = projectAlong(quad(st.win, st.a, st.b), light, s.axis, s.value); if (hit) path(hit, false); }
@@ -710,7 +736,11 @@ function drawRoom(list, sun, floor) {
   ctx.fillStyle = '#f5f5ee'; ctx.fillRect(0, 0, width, height);
   ctx.fillStyle = '#e8e1d4'; ctx.fillRect(tl.x, tl.y, w, h);
   const windows = settings.windows.map(fitWindow), strips = litStrips(windows, list, sun, floor);
-  const litWindows = new Set(strips.map(s => s.index)).size;
+  const litWindows = new Set(strips.map(s => s.index)).size, dlRoom = daylight(sun);
+  for (const c of dlRoom > 0 ? skyLight(windows) : []) {
+    const p = xy({ x: c.x0, y: c.y1 }), q = xy({ x: c.x1, y: c.y0 }), x0 = Math.round(p.x), y0 = Math.round(p.y); // 정수 픽셀로 맞춰 칸 경계가 겹쳐 줄무늬가 생기지 않게
+    ctx.fillStyle = skyFill(skyLevel(c.value), dlRoom); ctx.fillRect(x0, y0, Math.round(q.x) - x0, Math.round(q.y) - y0);
+  }
   if (strips.length) {
     ctx.save(); ctx.beginPath(); ctx.rect(tl.x, tl.y, w, h); ctx.clip(); ctx.beginPath();
     for (const { win, a, b } of strips) {
