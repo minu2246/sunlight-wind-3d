@@ -63,3 +63,18 @@ test('건물 그림자는 해 반대쪽으로 높이/tan(고도)만큼 늘어난
   assert.ok(Math.abs(north - expected) < 2e-6, String(north - expected));
   assert.equal(shadowData([box], site, { azimuth: 180, altitude: -3 }).features.length, 0); // 밤
 });
+
+test('빌딩풍: 높은 건물 바람 가로 모서리와 바람이 지나는 틈을 찾는다', async () => {
+  const { windHotspots } = await import('../src/wind.mjs');
+  const box = (id, x, y, w, d, height) => ({ id, name: id, height, footprint: [{ x, y }, { x: x + w, y }, { x: x + w, y: y + d }, { x, y: y + d }] });
+  const low = Array.from({ length: 6 }, (_, i) => box(`low${i}`, 200 + i * 20, 200, 10, 10, 9));
+  // 북풍(0°): 탑은 동서 양 끝 모서리, A·B는 동서로 12m 떨어져 남북으로 뚫린 틈
+  const spots = windHotspots([...low, box('tower', 0, 0, 20, 20, 80), box('A', 100, 0, 20, 40, 25), box('B', 132, 0, 20, 40, 25)], 0);
+  const corners = spots.filter(s => s.type === 'corner');
+  assert.equal(corners.length, 2);
+  assert.deepEqual(corners.map(s => Math.round(s.x)).sort((a, b) => a - b), [-6, 26]);
+  const gap = spots.find(s => s.type === 'gap');
+  assert.deepEqual([Math.round(gap.x), gap.names.sort()], [126, ['A', 'B']]);
+  // 동풍(90°)이면 틈이 바람을 가로막는 방향이라 틈새 경고 없음
+  assert.ok(!windHotspots([...low, box('A', 100, 0, 20, 40, 25), box('B', 132, 0, 20, 40, 25)], 90).some(s => s.type === 'gap'));
+});

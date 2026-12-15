@@ -3,7 +3,7 @@ import { solarPosition, dailyIntervals, solsticeVerdict } from './solar.mjs';
 import { normalizeBuildings, estimateMissingHeights, geojsonCenter, pickHomeBuilding, toLocal, wallAnchor } from './geodata.mjs';
 import { fitCamera, drawNeighborhood, pointInPolygon } from './neighborhood3d.mjs';
 import { facadeColor, createRealMap } from './map3d.mjs';
-import { SEASONS, SECTOR_NAMES, windowWind, roomVentilation, windGrade, draftShare, windPeriod, prevailing, windAtHeight } from './wind.mjs';
+import { SEASONS, SECTOR_NAMES, windowWind, roomVentilation, windGrade, draftShare, windPeriod, prevailing, windAtHeight, windHotspots } from './wind.mjs';
 import { flowSetup, streamlines, passBy, seeded, lengths, pointAt } from './windflow.mjs';
 
 const $ = id => document.getElementById(id);
@@ -759,6 +759,15 @@ function currentWind() {
   const season = raw && windPeriod(raw, windTime);
   return { id, season, top: season && prevailing(season), label: season ? `${season.name}${WIND_TIMES[windTime]}` : '' };
 }
+// 빌딩풍 주의 지점: 고른 계절·시간대 주풍과 불러온 건물(내 건물 포함)로 어림한다. 주풍·건물 높이가 같으면 다시 계산하지 않는다.
+let gustKey = '', gusts = [];
+function currentGusts() {
+  const top = currentWind().top;
+  if (!importedBuildings || !top) return [];
+  const key = `${top.k}:${importedBuildings.map(b => b.height).join(',')}`;
+  if (key !== gustKey) { gustKey = key; gusts = windHotspots(importedBuildings, top.k * 22.5); }
+  return gusts;
+}
 function drawWind(windows, list, floor) {
   const { id, season, top, label } = currentWind();
   document.querySelectorAll('#windSeasons button').forEach(b => b.classList.toggle('active', b.dataset.season === id));
@@ -806,6 +815,17 @@ function drawWind(windows, list, floor) {
     return row;
   }));
   const drafty = id === 'winter' ? results.map((r, i) => [windows[i], draftShare(r, season)]).filter(([, share]) => share >= .15) : [];
+  const spots = currentGusts();
+  if (!importedBuildings) $('gustNote').textContent = '';
+  else if (!spots.length) $('gustNote').textContent = `빌딩풍: ${label} 주풍(${SECTOR_NAMES[top.k]}풍) 기준으로 바람이 눈에 띄게 세질 곳은 찾지 못했습니다.`;
+  else {
+    const walk = windAtHeight(top.speed, 2), near = spots.filter(g => Math.hypot(g.x - room.center.x, g.y - room.center.y) < g.r + 30);
+    const corner = spots.filter(g => g.type === 'corner').length, gap = spots.length - corner;
+    $('gustNote').textContent = `⚠ 빌딩풍 주의 ${spots.length}곳(02 지도의 붉은·주황 원, ${label} 주풍 ${SECTOR_NAMES[top.k]}풍 기준): `
+      + [corner && `높은 건물 모서리 ${corner}곳(평소의 약 1.5배, 보행 높이 약 ${(walk * 1.5).toFixed(1)}m/s)`, gap && `건물 사이 틈 ${gap}곳(약 1.3배, 약 ${(walk * 1.3).toFixed(1)}m/s)`].filter(Boolean).join(' · ')
+      + (near.length ? `. 내 건물 바로 옆: ${near.map(g => g.type === 'corner' ? `${g.names[0]} 모서리` : `${g.names.join('–')} 사이`).join(', ')}.` : '. 내 건물 바로 옆에는 없습니다.')
+      + ' 경험칙 어림이라 실제 세기는 건물 모양·가로수·지형에 따라 다릅니다.';
+  }
   $('windNote').textContent = (drafty.length ? `⚠ 겨울 찬바람: ${drafty.map(([w, s]) => `${facing(w)} 창(${pct(s)})`).join(', ')}이 북서~북풍을 정면으로 받습니다. 외풍과 결로에 주의하세요. ` : '')
     + (windData.source === 'kma-asos'
       ? `자료: 기상청 종관기상관측(ASOS) ${windData.station.name}(${windData.station.id}) 지점 실측, ${windData.years} 시간별 10m 바람 ${windData.hours.toLocaleString()}시간. 이 위치에서 ${windData.station.distanceKm}km 떨어진 관측소라 골목 바람·빌딩풍과 지형 차이는 반영되지 않습니다.`
@@ -843,7 +863,7 @@ function render(){
   const uncertain = day.samples.some(sample => sample.unknown);
   $('intervalText').textContent=(intervals.length?intervals.map(i=>`${formatMinute(i.start)}–${formatMinute(i.end)}`).join(' · '):'이 배치에서 예상 구간 없음')+(uncertain?' · 높이 미상 건물 때문에 일부 시간은 판정 불가':'');
   renderScene();
-  realMap?.sync({ buildings: importedBuildings, site, homeId, room, wall, wind: currentWind().top, sun });
+  realMap?.sync({ buildings: importedBuildings, site, homeId, room, wall, wind: currentWind().top, sun, gusts: currentGusts() });
   drawMap(list,bearing,position,sun);drawRoom(list,sun,floor);drawWind(all,list,floor);
   try{localStorage.setItem('sunlight-demo',JSON.stringify(settings));}catch{}
 }
@@ -871,7 +891,7 @@ async function initializeRealMap() {
     });
     $('neighborhood').closest('.neighborhood-panel').classList.add('real-map-ready');
     realMap.resize();
-    realMap.sync({ buildings: importedBuildings, site, homeId, room, wall: settings.wall, wind: currentWind().top });
+    realMap.sync({ buildings: importedBuildings, site, homeId, room, wall: settings.wall, wind: currentWind().top, gusts: currentGusts() });
   } catch (error) {
     element.hidden = true;
     status.textContent = `실제 지도 로딩 실패: ${error.message} · 기존 3D 모형을 표시합니다.`;

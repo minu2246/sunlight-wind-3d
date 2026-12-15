@@ -126,7 +126,7 @@ export async function createRealMap({ container, onSelect, onStatus }) {
   const patterns = [...FACADES.flatMap((color, i) => [[`facade-${i}`, color, false], [`facade-${i}-low`, color, true]]), ['facade-home', '#e4783d', false], ['facade-unknown', '#b8b6a7', false]];
   const setPatterns = night => { for (const [name, color, low] of patterns) { const p = facadePattern(color, low, night); map.hasImage(name) ? map.updateImage(name, p.image) : map.addImage(name, p.image, { pixelRatio: p.pixelRatio }); } };
   setPatterns(false);
-  let isNight = false;
+  let isNight = false, lastGusts = null;
   // 문자열 id("way/1:0:0" 등)는 GeoJSON feature id로 쓰이지 않으므로 속성 id를 승격한다.
   map.addSource('analysis-buildings', { type: 'geojson', promoteId: 'id', maxzoom: 16, /* 외벽 무늬 1픽셀 ≈ 1m가 되는 줌 */ data: { type: 'FeatureCollection', features: [] } });
   map.addLayer({ id: 'analysis-buildings-3d', source: 'analysis-buildings', type: 'fill-extrusion', minzoom: 13,
@@ -146,6 +146,12 @@ export async function createRealMap({ container, onSelect, onStatus }) {
   // 바람: 옅은 바람길 위로 꼬리가 사라지는 줄기가 흐른다(땅 위, 건물 사이로 보였다 가려졌다 한다).
   map.addSource('wind-lanes', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
   map.addLayer({ id: 'wind-lanes-line', source: 'wind-lanes', type: 'line', layout: { 'line-cap': 'round' }, paint: { 'line-color': '#2f7fa8', 'line-width': 1.2, 'line-opacity': .18 } }, 'analysis-buildings-3d');
+  // 빌딩풍 주의 구역: 붉은 원(모서리)·주황 원(틈새)을 땅에 깐다.
+  map.addSource('wind-gusts', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+  map.addLayer({ id: 'wind-gusts-fill', source: 'wind-gusts', type: 'fill', paint: { 'fill-color': ['match', ['get', 'type'], 'corner', '#d6452b', '#e8902f'], 'fill-opacity': .45 } }, 'analysis-buildings-3d');
+  map.addLayer({ id: 'wind-gusts-line', source: 'wind-gusts', type: 'line', paint: { 'line-color': ['match', ['get', 'type'], 'corner', '#b8321c', '#c9731b'], 'line-width': 2.5, 'line-dasharray': [2, 1.5] } }, 'analysis-buildings-3d');
+  let gnudge = 0; // 지형 위 레이어는 캐시돼 데이터를 바꿔도 안 보일 수 있어, 불러온 뒤 투명도를 미세하게 바꿔 다시 그리게 한다(그림자와 같은 이유)
+  map.on('sourcedata', event => { if (event.sourceId === 'wind-gusts' && event.isSourceLoaded) map.setPaintProperty('wind-gusts-fill', 'fill-opacity', (gnudge ^= 1) ? .451 : .45); });
   map.addSource('wind-flow', { type: 'geojson', lineMetrics: true, data: { type: 'FeatureCollection', features: [] } });
   map.addLayer({ id: 'wind-flow-line', source: 'wind-flow', type: 'line', layout: { 'line-cap': 'round' }, paint: {
     'line-width': ['interpolate', ['linear'], ['zoom'], 14, 2, 17, 4.5],
@@ -201,7 +207,12 @@ export async function createRealMap({ container, onSelect, onStatus }) {
   let lastBuildings = null;
   let lastHome = null;
   return {
-    sync({ buildings, site, homeId, room, wall, wind: top, sun }) {
+    sync({ buildings, site, homeId, room, wall, wind: top, sun, gusts }) {
+      if (gusts !== lastGusts) {
+        lastGusts = gusts;
+        map.getSource('wind-gusts').setData({ type: 'FeatureCollection', features: (buildings && gusts || []).map(g => ({ type: 'Feature', properties: { type: g.type },
+          geometry: { type: 'Polygon', coordinates: [Array.from({ length: 33 }, (_, i) => toLongitudeLatitude({ x: g.x + g.r * Math.cos(i / 16 * Math.PI), y: g.y + g.r * Math.sin(i / 16 * Math.PI) }, site))] } })) });
+      }
       const location = `${site.latitude},${site.longitude}`;
       if (location !== lastSite) {
         map.flyTo({ center: [site.longitude, site.latitude], zoom: 16.5, pitch: 60, bearing: map.getBearing(), duration: lastSite ? 900 : 0 });
