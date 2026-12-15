@@ -386,7 +386,8 @@ const openingsOf = strips => strips.map(st => ({ wall: st.win.wall, a: st.a, b: 
 // 가구 윗면(main 부품) 3×3 점 중 햇빛이 닿는 몫(0~1). 다른 가구의 부품이 가리면 빠진다. parts: 가구별 부품 목록.
 function furnitureLit(parts, i, toSun, openings) {
   if (!openings.length) return 0;
-  const b = parts[i].find(p => p.main), others = parts.filter((_, j) => j !== i).flat();
+  const mains = parts[i].filter(p => p.main), others = parts.filter((_, j) => j !== i).flat();
+  const b = { ...mains[0], x0: Math.min(...mains.map(p => p.x0)), x1: Math.max(...mains.map(p => p.x1)), y0: Math.min(...mains.map(p => p.y0)), y1: Math.max(...mains.map(p => p.y1)), h: Math.max(...mains.map(p => p.h)) };
   let lit = 0;
   for (let u = 0; u < 3; u++) for (let v = 0; v < 3; v++)
     if (sunReaches({ ...partPoint(b, b.x0 + (b.x1 - b.x0) * (u + .5) / 3, b.y0 + (b.y1 - b.y0) * (v + .5) / 3), z: b.h }, toSun, openings, others)) lit++;
@@ -586,26 +587,39 @@ function drawRoom3d() {
   const shade = (hex, k) => { const n = parseInt(hex.slice(1), 16); return `rgb(${[16, 8, 0].map(b => Math.min(255, Math.round(((n >> b) & 255) * k))).join(',')})`; };
   const k = .55 + .45 * dl;
   const clampD = (v, lo, hi) => Math.max(lo - v, 0, v - hi);
+  // 바닥 접촉 그림자: 가구 밑이 어둡게 번져 바닥에 놓인 느낌(러그처럼 납작한 것은 빼고).
+  ctx.save(); ctx.filter = 'blur(5px)'; ctx.fillStyle = `rgba(40,28,16,${(.14 + .12 * dl).toFixed(2)})`;
+  settings.furniture.forEach(f => { const spec = FURNITURE[f.type]; if (spec.h < .05) return;
+    path(partCorners({ x0: -spec.w / 2 - .03, x1: spec.w / 2 + .03, y0: -spec.d / 2 - .03, y1: spec.d / 2 + .03, cx: f.x, cy: f.y, rot: f.rot }).map(p => ({ ...p, z: .001 }))); ctx.fill(); });
+  ctx.restore();
+  // 면 밝기: 방 위·앞쪽 고정 조명(램버트) × 낮 밝기. 옆면은 아래로 갈수록 살짝 어둡게(바닥 근처 그늘).
+  const key = { x: -.33, y: -.52, z: .79 }, lit = n => { const l = Math.hypot(n.x, n.y, n.z) || 1; return .58 + .42 * Math.max(0, (n.x * key.x + n.y * key.y + n.z * key.z) / l); };
   parts.flatMap((list, i) => list.map(b => {
     const cs = partCorners(b), xs = cs.map(p => p.x), ys = cs.map(p => p.y);
     return { b, i, cs, d: Math.hypot(clampD(eye.x, Math.min(...xs), Math.max(...xs)), clampD(eye.y, Math.min(...ys), Math.max(...ys)), clampD(eye.z, b.z0, b.h)) };
   })).sort((p, q) => q.d - p.d).forEach(({ b, i, cs }) => {
-      const at = z => cs.map(p => ({ ...p, z })), lo = at(b.z0), hi = at(b.h), mid = (b.z0 + b.h) / 2;
-      // 옆면: 모서리 j→j+1. 바깥 방향 = 두 모서리 가운데 − 부품 가운데(수평).
-      const cx = cs.reduce((t, p) => t + p.x, 0) / 4, cy = cs.reduce((t, p) => t + p.y, 0) / 4;
+      const n = cs.length, at = z => cs.map(p => ({ ...p, z })), lo = at(b.z0), hi = at(b.h), mid = (b.z0 + b.h) / 2;
+      // 옆면: 모서리 j→j+1. 바깥 방향 = 두 모서리 가운데 − 부품 가운데(수평). 원기둥은 12면.
+      const cx = cs.reduce((t, p) => t + p.x, 0) / n, cy = cs.reduce((t, p) => t + p.y, 0) / n;
       const faces = [
-        { n: { x: 0, y: 0, z: 1 }, c: { x: cx, y: cy, z: b.h }, pts: hi, k: 1, top: true },
-        { n: { x: 0, y: 0, z: -1 }, c: { x: cx, y: cy, z: b.z0 }, pts: lo, k: .5 },
-        ...[.82, .9, .74, .68].map((k, j) => {
-          const a = cs[j], c = cs[(j + 1) % 4], m = { x: (a.x + c.x) / 2, y: (a.y + c.y) / 2 };
-          return { n: { x: m.x - cx, y: m.y - cy, z: 0 }, c: { ...m, z: mid }, pts: [lo[j], lo[(j + 1) % 4], hi[(j + 1) % 4], hi[j]], k };
+        { n: { x: 0, y: 0, z: 1 }, c: { x: cx, y: cy, z: b.h }, pts: hi, top: true },
+        { n: { x: 0, y: 0, z: -1 }, c: { x: cx, y: cy, z: b.z0 }, pts: lo },
+        ...cs.map((a, j) => {
+          const c = cs[(j + 1) % n], m = { x: (a.x + c.x) / 2, y: (a.y + c.y) / 2 };
+          return { n: { x: m.x - cx, y: m.y - cy, z: 0 }, c: { ...m, z: mid }, pts: [lo[j], lo[(j + 1) % n], hi[(j + 1) % n], hi[j]], side: true, m };
         })
       ];
       for (const face of faces) {
         if (dot3(face.n, { x: eye.x - face.c.x, y: eye.y - face.c.y, z: eye.z - face.c.z }) <= 0) continue;
-        path(face.pts); ctx.fillStyle = shade(b.color, face.k * k); ctx.fill();
+        const kk = k * lit(face.n);
+        path(face.pts);
+        const ends = face.side && b.h - b.z0 > .15 ? screen([{ ...face.m, z: b.h }, { ...face.m, z: b.z0 }]) : [];
+        if (ends.length === 2) { const g = ctx.createLinearGradient(ends[0].x, ends[0].y, ends[1].x, ends[1].y); g.addColorStop(0, shade(b.color, kk)); g.addColorStop(1, shade(b.color, kk * .78)); ctx.fillStyle = g; }
+        else ctx.fillStyle = shade(b.color, face.n.z < 0 ? kk * .6 : kk);
+        ctx.fill();
         if (face.top && b.main && furnitureNow[i] > 0) { ctx.fillStyle = `rgba(255,196,80,${(.3 + .55 * furnitureNow[i]).toFixed(2)})`; ctx.fill(); }
-        ctx.strokeStyle = i === selectedFurniture ? '#e4783d' : 'rgba(40,30,20,.35)'; ctx.lineWidth = i === selectedFurniture ? 2 : .7; ctx.stroke();
+        if (i === selectedFurniture) { ctx.strokeStyle = '#e4783d'; ctx.lineWidth = 1.6; ctx.stroke(); }
+        else if (!b.cyl || !face.side) { ctx.strokeStyle = 'rgba(30,22,14,.22)'; ctx.lineWidth = .6; ctx.stroke(); } // 원기둥 옆면은 선 없이 매끈하게
       }
     });
   windows.forEach((win, i) => {
@@ -863,9 +877,11 @@ function drawRoom(list, sun, floor) {
   const poly = pts => { ctx.beginPath(); pts.forEach((p, j) => { const q = xy(p); j ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); }); ctx.closePath(); };
   settings.furniture.map((f, i) => i).sort((a, c) => FURNITURE[settings.furniture[a].type].h - FURNITURE[settings.furniture[c].type].h).forEach(i => {
     const f = settings.furniture[i], spec = FURNITURE[f.type];
-    // 위에서 보면 높은 부품이 위에 보이므로 낮은 것부터 칠한다.
+    // 가구 밑 그림자(살짝 오른쪽 아래로 번짐), 그다음 위에서 보면 높은 부품이 위에 보이므로 낮은 것부터 칠한다.
+    if (spec.h >= .05) { ctx.save(); ctx.shadowColor = 'rgba(40,28,16,.35)'; ctx.shadowBlur = 6; ctx.shadowOffsetX = 2; ctx.shadowOffsetY = 2;
+      poly(partCorners({ x0: -spec.w / 2, x1: spec.w / 2, y0: -spec.d / 2, y1: spec.d / 2, cx: f.x, cy: f.y, rot: f.rot })); ctx.fillStyle = 'rgba(0,0,0,.08)'; ctx.fill(); ctx.restore(); }
     for (const b of [...parts[i]].sort((a, c) => a.h - c.h)) {
-      poly(partCorners(b)); ctx.fillStyle = b.color; ctx.fill(); ctx.strokeStyle = 'rgba(40,30,20,.35)'; ctx.lineWidth = .7; ctx.stroke();
+      poly(partCorners(b)); ctx.fillStyle = b.color; ctx.fill(); ctx.strokeStyle = 'rgba(40,30,20,.22)'; ctx.lineWidth = .6; ctx.stroke();
       if (b.main && furnitureNow[i] > 0) { ctx.fillStyle = `rgba(255,196,80,${(.3 + .55 * furnitureNow[i]).toFixed(2)})`; ctx.fill(); }
     }
     poly(partCorners({ x0: -spec.w / 2, x1: spec.w / 2, y0: -spec.d / 2, y1: spec.d / 2, cx: f.x, cy: f.y, rot: f.rot }));
