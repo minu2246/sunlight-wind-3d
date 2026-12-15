@@ -139,17 +139,17 @@ export function skyFactor(p, a, b, sill, top, inward, nu = 6, nv = 4) {
   return sum;
 }
 
-// 상자(바닥 z=0 ~ 높이 h, 바닥 x0~x1·y0~y1)를 점 p에서 dir 방향으로 가는 반직선이 지나는지(슬랩 검사).
+// 상자(높이 z0(기본 0) ~ h, 바닥 x0~x1·y0~y1)를 점 p에서 dir 방향으로 가는 반직선이 지나는지(슬랩 검사). 지나면 처음 닿는 t, 아니면 false.
 export function rayHitsBox(p, dir, box) {
   let lo = 1e-6, hi = Infinity;
-  for (const [axis, min, max] of [['x', box.x0, box.x1], ['y', box.y0, box.y1], ['z', 0, box.h]]) {
+  for (const [axis, min, max] of [['x', box.x0, box.x1], ['y', box.y0, box.y1], ['z', box.z0 || 0, box.h]]) {
     if (Math.abs(dir[axis]) < 1e-12) { if (p[axis] < min || p[axis] > max) return false; continue; }
     let t0 = (min - p[axis]) / dir[axis], t1 = (max - p[axis]) / dir[axis];
     if (t0 > t1) [t0, t1] = [t1, t0];
     lo = Math.max(lo, t0); hi = Math.min(hi, t1);
     if (lo > hi) return false;
   }
-  return true;
+  return lo;
 }
 
 // 방 안 점 p(방 좌표, m)에 지금 직사광이 닿는지. toSun: 해 쪽 단위 벡터(방 좌표).

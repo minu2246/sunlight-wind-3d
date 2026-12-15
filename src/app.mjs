@@ -1,5 +1,5 @@
-import { WALLS, add, scale, direction, rotate, windowPosition, windowBearing, rectangle, directSunAt, firstBuildingHit, rad, floorPatch, projectAlong, exitPoint, lightReach, skyFactor, sunReaches, convexHull } from './geometry.mjs';
-import { FURNITURE, MAX_FURNITURE, furnitureBox, keepInside, sanitizeFurniture } from './furniture.mjs';
+import { WALLS, add, scale, direction, rotate, windowPosition, windowBearing, rectangle, directSunAt, firstBuildingHit, rad, floorPatch, projectAlong, exitPoint, lightReach, skyFactor, sunReaches, convexHull, rayHitsBox } from './geometry.mjs';
+import { FURNITURE, MAX_FURNITURE, furnitureBox, furnitureParts, keepInside, sanitizeFurniture } from './furniture.mjs';
 import { solarPosition, dailyIntervals, solsticeVerdict } from './solar.mjs';
 import { normalizeBuildings, estimateMissingHeights, geojsonCenter, pickHomeBuilding, toLocal, wallAnchor, wallHit } from './geodata.mjs';
 import { fitCamera, drawNeighborhood, pointInPolygon } from './neighborhood3d.mjs';
@@ -383,20 +383,20 @@ const skyFill = (level, dl) => level < .3 ? `rgba(70,58,44,${((.3 - level) / .3 
 let selectedFurniture = -1, dragFurniture = null;
 const toSunOf = sun => { const az = rad(sun.azimuth - room.rotation), el = rad(sun.altitude); return { x: Math.sin(az) * Math.cos(el), y: Math.cos(az) * Math.cos(el), z: Math.sin(el) }; };
 const openingsOf = strips => strips.map(st => ({ wall: st.win.wall, a: st.a, b: st.b, sill: st.win.sill, top: st.win.sill + st.win.height }));
-// 가구 윗면 3×3 점 중 햇빛이 닿는 몫(0~1). 다른 가구가 가리면 빠진다.
-function furnitureLit(boxes, i, toSun, openings) {
+// 가구 윗면(main 부품) 3×3 점 중 햇빛이 닿는 몫(0~1). 다른 가구의 부품이 가리면 빠진다. parts: 가구별 부품 목록.
+function furnitureLit(parts, i, toSun, openings) {
   if (!openings.length) return 0;
-  const b = boxes[i], others = boxes.filter((_, j) => j !== i);
+  const b = parts[i].find(p => p.main), others = parts.filter((_, j) => j !== i).flat();
   let lit = 0;
   for (let u = 0; u < 3; u++) for (let v = 0; v < 3; v++)
     if (sunReaches({ x: b.x0 + (b.x1 - b.x0) * (u + .5) / 3, y: b.y0 + (b.y1 - b.y0) * (v + .5) / 3, z: b.h }, toSun, openings, others)) lit++;
   return lit / 9;
 }
-// 가구 그림자: 바닥 윤곽 + 윗면 네 모서리를 빛 방향으로 바닥에 비춘 점들의 볼록 껍질(방 좌표, z=0).
-function furnitureShadows(boxes, toSun) {
+// 가구 그림자: 부품마다 아래·위 모서리를 빛 방향으로 바닥에 비춘 점들의 볼록 껍질(방 좌표, z=0). 책상 다리 사이로는 빛이 든다.
+function furnitureShadows(parts, toSun) {
   if (toSun.z <= 0) return [];
   const light = { x: -toSun.x, y: -toSun.y, z: -toSun.z };
-  return boxes.map(b => { const top = [[b.x0, b.y0], [b.x1, b.y0], [b.x1, b.y1], [b.x0, b.y1]].map(([x, y]) => ({ x, y, z: b.h })); return convexHull([...top, ...(projectAlong(top, light, 'z', 0) || [])].map(p => ({ x: p.x, y: p.y }))); });
+  return parts.map(b => { const pts = [b.z0, b.h].flatMap(z => [[b.x0, b.y0], [b.x1, b.y0], [b.x1, b.y1], [b.x0, b.y1]].map(([x, y]) => ({ x, y, z }))); return convexHull((projectAlong(pts, light, 'z', 0) || []).map(p => ({ x: p.x, y: p.y }))); });
 }
 // 하루 10분 간격의 창 조각(창밖 건물 차폐 계산이 무거우므로 가구·시각과 무관하게 캐시). 가구별 하루 햇빛 시간은 이것으로 빠르게 다시 구한다.
 let furnitureDayKey = '', furnitureDaySamples = [];
@@ -438,7 +438,7 @@ function aimInside() {
 }
 function drawRoom3d() {
   if (!lastRoom) return;
-  const { windows, strips, sun, list, floor, boxes = [], shadows = [], furnitureNow = [] } = lastRoom;
+  const { windows, strips, sun, list, floor, parts = [], shadows = [], furnitureNow = [] } = lastRoom;
   const { ctx, width, height } = canvas('room3d');
   const W = room.width / 2, D = room.depth / 2, H = ROOM_HEIGHT, inside = roomCam.inside;
   if (inside && !roomCam.pos) aimInside();
@@ -582,24 +582,27 @@ function drawRoom3d() {
       path([p, q, ...edge]); ctx.fillStyle = glow || 'rgba(255,214,120,.2)'; ctx.fill();
     });
   }
-  // 가구 상자(빛줄기 뒤에 칠해 빛줄기가 가구를 덮지 않게): 먼 것부터, 카메라 쪽을 향한 면만 칠한다. 윗면에 해가 들면 노랗게.
+  // 가구 부품(빛줄기 뒤에 칠해 빛줄기가 가구를 덮지 않게): 먼 부품부터, 카메라 쪽을 향한 면만 칠한다. 윗면(main)에 해가 들면 노랗게.
   const shade = (hex, k) => { const n = parseInt(hex.slice(1), 16); return `rgb(${[16, 8, 0].map(b => Math.min(255, Math.round(((n >> b) & 255) * k))).join(',')})`; };
-  boxes.map((b, i) => ({ b, i, d: Math.hypot((b.x0 + b.x1) / 2 - eye.x, (b.y0 + b.y1) / 2 - eye.y) })).sort((p, q) => q.d - p.d).forEach(({ b, i }) => {
-    const color = FURNITURE[settings.furniture[i]?.type]?.color || '#b49377', k = .55 + .45 * dl;
-    const faces = [
-      { n: { x: 0, y: 0, z: 1 }, c: { x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2, z: b.h }, pts: [{ x: b.x0, y: b.y0, z: b.h }, { x: b.x1, y: b.y0, z: b.h }, { x: b.x1, y: b.y1, z: b.h }, { x: b.x0, y: b.y1, z: b.h }], k: 1, top: true },
-      { n: { x: 0, y: -1, z: 0 }, c: { x: (b.x0 + b.x1) / 2, y: b.y0, z: b.h / 2 }, pts: [{ x: b.x0, y: b.y0, z: 0 }, { x: b.x1, y: b.y0, z: 0 }, { x: b.x1, y: b.y0, z: b.h }, { x: b.x0, y: b.y0, z: b.h }], k: .82 },
-      { n: { x: 0, y: 1, z: 0 }, c: { x: (b.x0 + b.x1) / 2, y: b.y1, z: b.h / 2 }, pts: [{ x: b.x0, y: b.y1, z: 0 }, { x: b.x1, y: b.y1, z: 0 }, { x: b.x1, y: b.y1, z: b.h }, { x: b.x0, y: b.y1, z: b.h }], k: .74 },
-      { n: { x: -1, y: 0, z: 0 }, c: { x: b.x0, y: (b.y0 + b.y1) / 2, z: b.h / 2 }, pts: [{ x: b.x0, y: b.y0, z: 0 }, { x: b.x0, y: b.y1, z: 0 }, { x: b.x0, y: b.y1, z: b.h }, { x: b.x0, y: b.y0, z: b.h }], k: .68 },
-      { n: { x: 1, y: 0, z: 0 }, c: { x: b.x1, y: (b.y0 + b.y1) / 2, z: b.h / 2 }, pts: [{ x: b.x1, y: b.y0, z: 0 }, { x: b.x1, y: b.y1, z: 0 }, { x: b.x1, y: b.y1, z: b.h }, { x: b.x1, y: b.y0, z: b.h }], k: .9 }
-    ];
-    for (const face of faces) {
-      if (dot3(face.n, { x: eye.x - face.c.x, y: eye.y - face.c.y, z: eye.z - face.c.z }) <= 0) continue;
-      path(face.pts); ctx.fillStyle = shade(color, face.k * k); ctx.fill();
-      if (face.top && furnitureNow[i] > 0) { ctx.fillStyle = `rgba(255,196,80,${(.3 + .55 * furnitureNow[i]).toFixed(2)})`; ctx.fill(); }
-      ctx.strokeStyle = i === selectedFurniture ? '#e4783d' : 'rgba(60,45,30,.5)'; ctx.lineWidth = i === selectedFurniture ? 2.5 : 1; ctx.stroke();
-    }
-  });
+  const k = .55 + .45 * dl;
+  parts.flatMap((list, i) => list.map(b => ({ b, i, d: Math.hypot(Math.max(b.x0 - eye.x, 0, eye.x - b.x1), Math.max(b.y0 - eye.y, 0, eye.y - b.y1), Math.max(b.z0 - eye.z, 0, eye.z - b.h)) })))
+    .sort((p, q) => q.d - p.d).forEach(({ b, i }) => {
+      const corner = (x, y, z) => ({ x, y, z }), { x0, x1, y0, y1, z0, h } = b;
+      const faces = [
+        { n: { x: 0, y: 0, z: 1 }, c: corner((x0 + x1) / 2, (y0 + y1) / 2, h), pts: [corner(x0, y0, h), corner(x1, y0, h), corner(x1, y1, h), corner(x0, y1, h)], k: 1, top: true },
+        { n: { x: 0, y: 0, z: -1 }, c: corner((x0 + x1) / 2, (y0 + y1) / 2, z0), pts: [corner(x0, y0, z0), corner(x1, y0, z0), corner(x1, y1, z0), corner(x0, y1, z0)], k: .5 },
+        { n: { x: 0, y: -1, z: 0 }, c: corner((x0 + x1) / 2, y0, (z0 + h) / 2), pts: [corner(x0, y0, z0), corner(x1, y0, z0), corner(x1, y0, h), corner(x0, y0, h)], k: .82 },
+        { n: { x: 0, y: 1, z: 0 }, c: corner((x0 + x1) / 2, y1, (z0 + h) / 2), pts: [corner(x0, y1, z0), corner(x1, y1, z0), corner(x1, y1, h), corner(x0, y1, h)], k: .74 },
+        { n: { x: -1, y: 0, z: 0 }, c: corner(x0, (y0 + y1) / 2, (z0 + h) / 2), pts: [corner(x0, y0, z0), corner(x0, y1, z0), corner(x0, y1, h), corner(x0, y0, h)], k: .68 },
+        { n: { x: 1, y: 0, z: 0 }, c: corner(x1, (y0 + y1) / 2, (z0 + h) / 2), pts: [corner(x1, y0, z0), corner(x1, y1, z0), corner(x1, y1, h), corner(x1, y0, h)], k: .9 }
+      ];
+      for (const face of faces) {
+        if (dot3(face.n, { x: eye.x - face.c.x, y: eye.y - face.c.y, z: eye.z - face.c.z }) <= 0) continue;
+        path(face.pts); ctx.fillStyle = shade(b.color, face.k * k); ctx.fill();
+        if (face.top && b.main && furnitureNow[i] > 0) { ctx.fillStyle = `rgba(255,196,80,${(.3 + .55 * furnitureNow[i]).toFixed(2)})`; ctx.fill(); }
+        ctx.strokeStyle = i === selectedFurniture ? '#e4783d' : 'rgba(40,30,20,.35)'; ctx.lineWidth = i === selectedFurniture ? 2 : .7; ctx.stroke();
+      }
+    });
   windows.forEach((win, i) => {
     const s = surfaces.find(s => s.wall === win.wall); if (near(s)) return;
     const [a, b] = winEnds(win); path(quad(win, a, b)); ctx.strokeStyle = i === settings.selectedWindow ? '#e4783d' : '#173d46'; ctx.lineWidth = 3; ctx.stroke();
@@ -633,7 +636,7 @@ function drawRoom3d() {
     sunDot();
   }
   ctx.fillStyle = '#173d46'; ctx.font = 'bold 12px sans-serif'; ctx.textAlign = 'left';
-  (inside ? ['방 안 시점 · 드래그/←→/Shift+휠: 제자리에서 고개 돌리기 · 휠/↑↓: 앞뒤', '벽 클릭: 창문 추가 · 창문 드래그: 이동'] : ['위에서 보기 · 안쪽 벽 클릭: 창문 추가 · 창문 드래그: 이동', '빈 곳 드래그: 회전 · 휠: 확대']).forEach((text, i) => ctx.fillText(text, 12, 20 + 15 * i));
+  (inside ? ['방 안 시점 · 드래그/←→/Shift+휠: 제자리에서 고개 돌리기 · 휠/↑↓: 앞뒤', '벽 클릭: 창문 추가 · 창문·가구 드래그: 이동'] : ['위에서 보기 · 안쪽 벽 클릭: 창문 추가 · 창문·가구 드래그: 이동', '빈 곳 드래그: 회전 · 휠: 확대']).forEach((text, i) => ctx.fillText(text, 12, 20 + 15 * i));
   if (flowNote) { ctx.fillStyle = '#245f80'; `${REDUCE_MOTION ? '파란 화살표' : '바람 줄기'}: ${flowNote}`.split('\n').forEach((text, i) => ctx.fillText(text, 12, 53 + 16 * i)); }
 }
 // 바람 줄기 애니메이션: 3D 방 위에 겹친 캔버스(#room3dWind)에 그린다. 방 장면은 다시 그리지 않고 room3dCamera 투영만 쓴다.
@@ -736,6 +739,19 @@ function pick3d(event) {
   }
   return best;
 }
+function ray3d(event) {
+  const c = room3dCamera, sx = (event.offsetX - c.width / 2) / c.focal, sy = -(event.offsetY - c.height / 2) / c.focal;
+  return { x: c.f.x + c.r.x * sx + c.u.x * sy, y: c.f.y + c.r.y * sx + c.u.y * sy, z: c.f.z + c.r.z * sx + c.u.z * sy };
+}
+function pickFurniture3d(event) {
+  if (!room3dCamera) return null;
+  const d = ray3d(event), eye = room3dCamera.eye; let best = null;
+  settings.furniture.forEach((f, i) => { for (const b of furnitureParts(f)) { const t = rayHitsBox(eye, d, b); if (t && (!best || t < best.t)) best = { t, index: i }; } });
+  if (!best) return null;
+  const wall = pick3d(event); if (wall && wall.t < best.t) return null; // 벽 너머(방 밖 시점에서 가린 벽)는 잡지 않는다
+  return { index: best.index, z: eye.z + d.z * best.t, x: eye.x + d.x * best.t, y: eye.y + d.y * best.t };
+}
+function floorAt3d(event, z) { const d = ray3d(event), eye = room3dCamera.eye, t = (z - eye.z) / d.z; return t > 0 ? { x: eye.x + d.x * t, y: eye.y + d.y * t } : null; }
 const room3d = $('room3d');
 let room3dDrag = null;
 // 방 안 시점 걷기: forward = 보는 방향(m), side = 오른쪽(m). 벽 안쪽 0.2m까지.
@@ -755,6 +771,12 @@ room3d.addEventListener('pointerdown', event => {
   // 우클릭 드래그 = 시야만 돌리기(창문 추가·이동 안 함). 창문 조작은 왼쪽 버튼(터치·펜 포함)만
   if (event.button === 2) { room3dDrag = { x: event.clientX, y: event.clientY, moved: false, wallHit: null }; room3d.setPointerCapture(event.pointerId); return; }
   if (event.button !== 0) return;
+  const grab = pickFurniture3d(event);
+  if (grab) {
+    const f = settings.furniture[grab.index]; selectedFurniture = grab.index; room3d.focus({ preventScroll: true });
+    room3dDrag = { x: event.clientX, y: event.clientY, moved: true, furniture: grab.index, z: grab.z, dx: grab.x - f.x, dy: grab.y - f.y };
+    room3d.setPointerCapture(event.pointerId); render(); return;
+  }
   const hit = pick3d(event);
   const index = hit ? settings.windows.findIndex(w => w.wall === hit.wall && Math.abs(w.offset - hit.offset) <= w.width / 2 + .1 && hit.z >= w.sill - .1 && hit.z <= w.sill + w.height + .1) : -1;
   room3d.focus({ preventScroll: true });
@@ -765,6 +787,10 @@ room3d.addEventListener('pointerdown', event => {
 room3d.addEventListener('pointermove', event => {
   if (!room3dDrag) return;
   if (Math.hypot(event.clientX - room3dDrag.x, event.clientY - room3dDrag.y) > 4) room3dDrag.moved = true;
+  if (room3dDrag.furniture !== undefined) {
+    const p = floorAt3d(event, room3dDrag.z), f = settings.furniture[room3dDrag.furniture]; if (!p || !f) return;
+    Object.assign(f, keepInside({ ...f, x: snap(p.x - room3dDrag.dx), y: snap(p.y - room3dDrag.dy) }, room.width, room.depth)); render(); return;
+  }
   if (room3dDrag.window !== undefined) {
     const hit = pick3d(event), w = settings.windows[room3dDrag.window];
     if (!hit) return;
@@ -813,9 +839,9 @@ function drawRoom(list, sun, floor) {
     const p = xy({ x: c.x0, y: c.y1 }), q = xy({ x: c.x1, y: c.y0 }), x0 = Math.round(p.x), y0 = Math.round(p.y); // 정수 픽셀로 맞춰 칸 경계가 겹쳐 줄무늬가 생기지 않게
     ctx.fillStyle = skyFill(skyLevel(c.value), dlRoom); ctx.fillRect(x0, y0, Math.round(q.x) - x0, Math.round(q.y) - y0);
   }
-  const boxes = settings.furniture.map(furnitureBox), toSun = toSunOf(sun), openings = sun.altitude > 0 ? openingsOf(strips) : [];
-  const shadows = strips.length ? furnitureShadows(boxes, toSun) : [];
-  const furnitureNow = boxes.map((_, i) => furnitureLit(boxes, i, toSun, openings));
+  const parts = settings.furniture.map(furnitureParts), toSun = toSunOf(sun), openings = sun.altitude > 0 ? openingsOf(strips) : [];
+  const shadows = strips.length ? furnitureShadows(parts.flat(), toSun) : [];
+  const furnitureNow = parts.map((_, i) => furnitureLit(parts, i, toSun, openings));
   if (strips.length) {
     ctx.save(); ctx.beginPath(); ctx.rect(tl.x, tl.y, w, h); ctx.clip();
     for (const hull of shadows) { ctx.beginPath(); ctx.rect(0, 0, width, height); hull.forEach((p, j) => { const q = xy(p); j ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); }); ctx.closePath(); ctx.clip('evenodd'); } // 그림자 밖만 남긴다
@@ -829,16 +855,22 @@ function drawRoom(list, sun, floor) {
   }
   // 가구: 윗면에 해가 들면 노랗게(닿는 몫만큼 진하게). 선택한 가구는 주황 테두리.
   settings.furniture.forEach((f, i) => {
-    const b = boxes[i], spec = FURNITURE[f.type], p = xy({ x: b.x0, y: b.y1 }), q = xy({ x: b.x1, y: b.y0 });
-    ctx.fillStyle = spec.color; ctx.fillRect(p.x, p.y, q.x - p.x, q.y - p.y);
-    if (furnitureNow[i] > 0) { ctx.fillStyle = `rgba(255,196,80,${(.3 + .55 * furnitureNow[i]).toFixed(2)})`; ctx.fillRect(p.x, p.y, q.x - p.x, q.y - p.y); }
-    ctx.strokeStyle = i === selectedFurniture ? '#e4783d' : '#5b4a3a'; ctx.lineWidth = i === selectedFurniture ? 3 : 1; ctx.strokeRect(p.x, p.y, q.x - p.x, q.y - p.y);
-    ctx.fillStyle = '#2c2a26'; ctx.font = '11px sans-serif'; ctx.textAlign = 'center'; ctx.fillText(spec.name, (p.x + q.x) / 2, (p.y + q.y) / 2 + 4);
+    const rect = b => { const p = xy({ x: b.x0, y: b.y1 }), q = xy({ x: b.x1, y: b.y0 }); return [p.x, p.y, q.x - p.x, q.y - p.y]; };
+    // 위에서 보면 높은 부품이 위에 보이므로 낮은 것부터 칠한다.
+    for (const b of [...parts[i]].sort((a, c) => a.h - c.h)) {
+      ctx.fillStyle = b.color; ctx.fillRect(...rect(b)); ctx.strokeStyle = 'rgba(40,30,20,.35)'; ctx.lineWidth = .7; ctx.strokeRect(...rect(b));
+      if (b.main && furnitureNow[i] > 0) { ctx.fillStyle = `rgba(255,196,80,${(.3 + .55 * furnitureNow[i]).toFixed(2)})`; ctx.fillRect(...rect(b)); }
+    }
+    const box = rect(furnitureBox(f));
+    ctx.strokeStyle = i === selectedFurniture ? '#e4783d' : 'rgba(91,74,58,.6)'; ctx.lineWidth = i === selectedFurniture ? 3 : 1; ctx.strokeRect(...box);
+    ctx.fillStyle = 'rgba(255,255,255,.75)'; ctx.font = '11px sans-serif'; ctx.textAlign = 'center';
+    const label = FURNITURE[f.type].name, tw = ctx.measureText(label).width; ctx.fillRect(box[0] + box[2] / 2 - tw / 2 - 2, box[1] + box[3] / 2 - 8, tw + 4, 15);
+    ctx.fillStyle = '#2c2a26'; ctx.fillText(label, box[0] + box[2] / 2, box[1] + box[3] / 2 + 4);
   });
   // 가구별 오늘 햇빛 시간(10분 간격)
   const daySamples = settings.furniture.length ? furnitureDay(windows, list, floor) : [];
   $('furnitureList').replaceChildren(...settings.furniture.map((f, i) => {
-    const lit = daySamples.filter(s => furnitureLit(boxes, i, s.toSun, s.openings) >= 1 / 9).map(s => s.minute), spans = [];
+    const lit = daySamples.filter(s => furnitureLit(parts, i, s.toSun, s.openings) >= 1 / 9).map(s => s.minute), spans = [];
     for (const m of lit) { const last = spans[spans.length - 1]; if (last && m - last.end <= 10) last.end = m + 10; else spans.push({ start: m, end: m + 10 }); }
     const total = spans.reduce((t, s) => t + s.end - s.start, 0), li = document.createElement('li');
     li.innerHTML = `<strong>${FURNITURE[f.type].name}</strong> · ${furnitureNow[i] > 0 ? `<span class="lit">지금 햇빛 듦(윗면 ${Math.round(furnitureNow[i] * 100)}%)</span>` : '지금 직사광 없음'} · 오늘 ${spans.length ? `${spans.map(s => `${formatMinute(s.start)}–${formatMinute(Math.min(s.end, 1435))}`).join(', ')} (${Math.floor(total / 60) ? `${Math.floor(total / 60)}시간 ` : ''}${total % 60}분)` : '직사광 없음'}`;
@@ -847,7 +879,7 @@ function drawRoom(list, sun, floor) {
   }));
   $('rotateFurniture').disabled = $('deleteFurniture').disabled = selectedFurniture < 0;
   $('addFurniture').disabled = settings.furniture.length >= MAX_FURNITURE;
-  lastRoom = { windows, strips, sun, list, floor, boxes, shadows, furnitureNow }; drawRoom3d();
+  lastRoom = { windows, strips, sun, list, floor, parts, shadows, furnitureNow }; drawRoom3d();
   ctx.strokeStyle = '#173d46'; ctx.lineWidth = 6; ctx.strokeRect(tl.x, tl.y, w, h);
   windows.forEach((win, i) => {
     const a = xy(roomLocal(win, -win.width / 2)), b = xy(roomLocal(win, win.width / 2));
