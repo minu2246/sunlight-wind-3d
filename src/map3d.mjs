@@ -69,6 +69,13 @@ export async function createRealMap({ container, onSelect, onStatus }) {
     });
   });
   const label = map.getStyle().layers.find(layer => layer.type === 'symbol' && layer.layout?.['text-field'])?.id;
+  // 지형: AWS 공개 Terrarium 고도 타일(키 불필요). 건물·화살표·창문 선은 지형 위에 얹힌다. 지면 음영(hillshade)으로 높낮이를 보이게 한다.
+  const dem = { type: 'raster-dem', tiles: ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'], encoding: 'terrarium', tileSize: 256, maxzoom: 15,
+    attribution: '<a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Terrain: Tilezen/AWS</a>' };
+  map.addSource('terrain-dem', dem);
+  map.addSource('hillshade-dem', dem);
+  map.addLayer({ id: 'terrain-hillshade', source: 'hillshade-dem', type: 'hillshade', paint: { 'hillshade-exaggeration': .35, 'hillshade-shadow-color': '#5a5040' } }, label);
+  map.setTerrain({ source: 'terrain-dem', exaggeration: 1 });
   map.addSource('osm-3d', { type: 'vector', url: 'https://tiles.openfreemap.org/planet' });
   map.addLayer({ id: 'osm-buildings-3d', source: 'osm-3d', 'source-layer': 'building', type: 'fill-extrusion', minzoom: 14,
     filter: ['!=', ['get', 'hide_3d'], true], paint: {
