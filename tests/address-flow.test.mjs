@@ -65,12 +65,15 @@ test('V-World 건물통합정보가 있으면 대장 높이를 쓰고 도로명�
   const info = [ // 층당 3.5m인 건물 5동 + 대장 높이가 빠진 10층 건물 + 높이·이름 있는 내 건물
     ...[1, 2, 3, 4, 5].map(i => ({ type: 'Feature', properties: { bld_nm: '', dong_nm: '', grnd_flr: '2', height: '7' }, geometry: { type: 'MultiPolygon', coordinates: box(lon + i * .001) } })),
     { type: 'Feature', properties: { bld_nm: '', dong_nm: '', grnd_flr: '10', height: '0' }, geometry: { type: 'MultiPolygon', coordinates: box(lon + .01) } },
-    { type: 'Feature', properties: { bld_nm: '해솔빌', dong_nm: '', grnd_flr: '4', height: '14.6' }, geometry: { type: 'MultiPolygon', coordinates: box(lon + .00002, .00006) } }
+    { type: 'Feature', properties: { bld_nm: '해솔빌', dong_nm: '', grnd_flr: '4', height: '14.6' }, geometry: { type: 'MultiPolygon', coordinates: box(lon + .00002, .00006) } },
+    { type: 'Feature', properties: { bld_nm: '시청광장지하쇼핑센터', dong_nm: '', grnd_flr: '0', ugrnd_flr: '0', height: '0' }, geometry: { type: 'MultiPolygon', coordinates: box(lon, .0003) } }, // 주소 지점을 덮는 지하상가
+    { type: 'Feature', properties: { bld_nm: '', dong_nm: '', grnd_flr: '0', ugrnd_flr: '1', height: '0' }, geometry: { type: 'MultiPolygon', coordinates: box(lon + .02) } } // 이름 없는 지하주차장
   ];
   const spbd = [{ type: 'Feature', properties: { buld_nm: '', rd_nm: '구봉산북로280번길', buld_no: '23-7', gro_flo_co: '4', bd_mgt_sn: '3017011600116180006000001' }, geometry: { type: 'MultiPolygon', coordinates: box(lon) } }];
   const fetcher = async url => reply(new URL(url).searchParams.get('data') === 'LT_C_BLDGINFO' ? info : spbd);
   const raw = await nearbyBuildings(lat, lon, { vworldKey: 'test-key', vworldDomain: 'example.org', fetcher });
   assert.equal(raw.source, 'vworld-lt_c_bldginfo');
+  assert.equal(raw.geojson.features.length, 7); // 지하상가·지하주차장 제외
   const buildings = normalizeBuildings(raw.geojson, { latitude: lat, longitude: lon }, { radius: 2000 }).buildings;
   const home = pickHomeBuilding(buildings, undefined, '3017011600116180006');
   assert.equal(home.provisional, false);

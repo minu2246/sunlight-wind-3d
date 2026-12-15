@@ -119,7 +119,10 @@ async function vworldBuildings(latitude, longitude, key, options) {
   // 대장 높이가 없는 건물은 층수 × (이 동네에서 높이·층수가 모두 있는 건물의 층당 높이 중앙값)으로 추정한다.
   const ratios = info.features.map(f => Number(f.properties?.height) / Number(f.properties?.grnd_flr)).filter(r => r > 2 && r < 8).sort((a, b) => a - b);
   const floorHeight = ratios.length >= 5 ? ratios[ratios.length >> 1] : 3.3;
-  const features = info.features.map(feature => {
+  // 지하에만 있는 시설(지상층 0·높이 0이면서 지하층이 있거나 이름에 '지하': 지하쇼핑센터·지하상가·지하주차장 등)은 지상 건물이 아니므로 뺀다.
+  // 빼지 않으면 도로·광장 밑 윤곽이 주변 높이로 추정돼 이웃 건물을 잇는 거대한 덩어리로 보이고, 주소 지점을 덮어 내 건물로 잘못 잡힌다.
+  const underground = p => !(Number(p.grnd_flr) > 0) && !(Number(p.height) > 0) && (Number(p.ugrnd_flr) > 0 || /지하/.test(`${p.bld_nm || ''}${p.dong_nm || ''}`)); // 지하층만 있는 이름 없는 시설(지하주차장 등)도
+  const features = info.features.filter(feature => !underground(feature.properties || {})).map(feature => {
     const p = feature.properties || {};
     const center = ringCenter(feature.geometry);
     const match = spbd.find(s => polygonsOf(s.geometry).some(ringCoords => inside(center, ringCoords)))?.properties || {};
