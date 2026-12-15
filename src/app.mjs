@@ -439,7 +439,8 @@ function drawRoom3d() {
           if (dist < 80) { ctx.strokeStyle = tint(facade, k * .7); ctx.stroke(); } // 가까우면 창틀
         });
       });
-      path(pts.map(p => ({ ...p, z: top }))); ctx.fillStyle = mixHex('#2a2d30', '#a9aba5', dl); ctx.fill(); // 옥상: 테두리 없이 면만
+      // 옥상: 테두리 없이 면만. 눈높이보다 높은 옥상은 아래에서 보이지 않으므로 그리지 않는다(그리면 외벽을 덮는 회색 면이 생긴다).
+      if (eye.z > top) { path(pts.map(p => ({ ...p, z: top }))); ctx.fillStyle = mixHex('#2a2d30', '#a9aba5', dl); ctx.fill(); }
     }
   }
   const surfaces = [
