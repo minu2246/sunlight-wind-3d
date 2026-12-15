@@ -1,4 +1,4 @@
-import { inflateSync } from 'node:zlib';
+import { inflateSync, deflateSync, crc32 } from 'node:zlib';
 import { summarizeWind } from './wind.mjs';
 // AltimeterCloud API는 AWS WAF 봇 검증 때문에 서버 요청에 HTTP 405(Human Verification)를 반환한다(2026-12-14 확인).
 // 대신 키가 필요 없는 OpenStreetMap 서비스(Nominatim, Overpass)를 쓴다.
@@ -178,6 +178,58 @@ function tile(z, x, y, { fetcher = fetch } = {}) {
   }
   return tiles.get(key);
 }
+// 지도 지형 면용 "맨땅" 고도 타일. 고도 자료가 고층 건물을 땅으로 잡아 평지 도로가 언덕처럼 솟는 것을 막는다.
+// 열림 연산(반경 BARE_RADIUS 안 최저값 → 다시 최고값): 그보다 좁은 봉우리(건물·건물 무리)는 지워지고, 그보다 넓은 산은 모양이 그대로 남는다.
+// 타일 가장자리도 바르게 거르도록 이웃 3×3 타일을 이어 붙여 거른 뒤 가운데만 쓴다.
+export const BARE_RADIUS = 120; // m
+// 한 줄(길이 len, 간격 step)의 창 최저/최고(창 = 앞뒤 r칸). van Herk–Gil-Werman 방식이라 r에 상관없이 칸마다 3번 비교.
+function slide(src, dst, start, step, len, r, pick) {
+  const w = 2 * r + 1, g = new Float32Array(len), h = new Float32Array(len);
+  for (let i = 0; i < len; i++) { const v = src[start + i * step]; g[i] = i % w ? pick(g[i - 1], v) : v; }
+  for (let i = len - 1; i >= 0; i--) { const v = src[start + i * step]; h[i] = i % w === w - 1 || i === len - 1 ? v : pick(h[i + 1], v); }
+  for (let i = 0; i < len; i++) { const a = Math.max(0, i - r), b = Math.min(len - 1, i + r); dst[start + i * step] = pick(h[a], g[b]); }
+}
+export function openHeights(grid, size, r) {
+  const pass = (src, pick) => { const t = new Float32Array(src.length), out = new Float32Array(src.length);
+    for (let y = 0; y < size; y++) slide(src, t, y * size, 1, size, r, pick);
+    for (let x = 0; x < size; x++) slide(t, out, x, size, size, r, pick);
+    return out; };
+  return pass(pass(grid, Math.min), Math.max);
+}
+function encodeTerrarium(heights) {
+  const raw = Buffer.alloc(256 * 769);
+  for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) {
+    const v = Math.max(0, Math.min(65535.99, heights[y * 256 + x] + 32768)), o = y * 769 + 1 + x * 3;
+    raw[o] = Math.floor(v / 256); raw[o + 1] = Math.floor(v) % 256; raw[o + 2] = Math.floor((v % 1) * 256);
+  }
+  const chunk = (type, data) => { const head = Buffer.from(type), len = Buffer.alloc(4), crc = Buffer.alloc(4);
+    len.writeUInt32BE(data.length); crc.writeUInt32BE(crc32(data, crc32(head))); return Buffer.concat([len, head, data, crc]); };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(256, 0); ihdr.writeUInt32BE(256, 4); ihdr[8] = 8; ihdr[9] = 2;
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
+const bareTiles = new Map();
+export async function bareTerrainTile(z, x, y, options) {
+  z = Number(z); x = Number(x); y = Number(y);
+  const n = 2 ** z;
+  if (![z, x, y].every(Number.isInteger) || z < 0 || z > 15 || x < 0 || y < 0 || x >= n || y >= n) throw new Error('타일 좌표 입력이 올바르지 않습니다.');
+  const key = `${z}/${x}/${y}`;
+  if (!bareTiles.has(key)) {
+    const job = (async () => {
+      const grid = new Float32Array(768 * 768);
+      await Promise.all([-1, 0, 1].flatMap(dy => [-1, 0, 1].map(async dx => {
+        const t = await tile(z, (x + dx + n) % n, Math.max(0, Math.min(n - 1, y + dy)), options);
+        for (let r = 0; r < 256; r++) grid.set(t.subarray(r * 256, r * 256 + 256), ((dy + 1) * 256 + r) * 768 + (dx + 1) * 256);
+      })));
+      const lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * (y + .5) / n))), pixel = 40_075_016.7 * Math.cos(lat) / (n * 256);
+      const open = openHeights(grid, 768, Math.max(1, Math.min(250, Math.round(BARE_RADIUS / pixel)))), out = new Float32Array(256 * 256);
+      for (let r = 0; r < 256; r++) out.set(open.subarray((256 + r) * 768 + 256, (256 + r) * 768 + 512), r * 256);
+      return encodeTerrarium(out);
+    })();
+    bareTiles.set(key, job); job.catch(() => bareTiles.delete(key));
+    if (bareTiles.size > 300) bareTiles.delete(bareTiles.keys().next().value);
+  }
+  return bareTiles.get(key);
+}
 export async function elevationAt(points, zoom, options) {
   const n = 2 ** zoom;
   const pixels = points.map(([lat, lon]) => {
@@ -195,6 +247,14 @@ export async function elevationAt(points, zoom, options) {
 }
 // 해는 우리나라에서 방위 약 55°~305° 안에서만 뜨고 지므로 북쪽 방위는 계산하지 않는다. 타일을 한 번 받으면 표본 수는 비용이 없어 촘촘하게 잡는다.
 export const HORIZON_STEPS = Array.from({ length: 59 }, (_, i) => 200 + i * 100); // 200m~6km, 100m 간격
+// 고도 자료(SRTM, 레이더)는 서울 도심처럼 건물이 빽빽한 곳에서 건물 높이를 땅으로 잡는다(시청 주변 +50m 봉우리).
+// 그래서 땅 높이 = 점과 둘레 60m·120m 각 8곳 중 최저값(건물 사이 땅), 지평선 단면은 이웃 표본과의 최저값으로 폭 100~200m 봉우리(건물)를 지운다.
+// 남산·인왕산처럼 수백 m 넓은 산은 남는다. ponytail: 경사지에선 땅이 최대 (경사×120m)만큼 낮게 잡힘. 정확히는 국토지리정보원 5m 수치표고(맨땅).
+export const GROUND_RING = 60;
+export const groundRing = ([lat, lon]) => [[lat, lon], ...[GROUND_RING, GROUND_RING * 2].flatMap(r => Array.from({ length: 8 }, (_, k) => {
+  const a = (k + r / GROUND_RING / 2) * Math.PI / 4; return [lat + r * Math.cos(a) / 111_320, lon + r * Math.sin(a) / (111_320 * Math.cos(lat * Math.PI / 180))];
+}))];
+export const despike = hs => hs.map((h, i) => Math.min(h, hs[i - 1] ?? h, hs[i + 1] ?? h));
 const AZIMUTH_STEP = 5, SUN_AZIMUTH = az => az >= 50 && az <= 310;
 async function withTerrain(result, latitude, longitude, options) {
   try {
@@ -204,12 +264,13 @@ async function withTerrain(result, latitude, longitude, options) {
     for (let az = 0; az < 360; az += AZIMUTH_STEP) if (SUN_AZIMUTH(az)) for (const d of HORIZON_STEPS)
       ray.push([latitude + d * Math.cos(az * Math.PI / 180) / m, longitude + d * Math.sin(az * Math.PI / 180) / (m * cos)]);
     // 주소·건물은 z15(픽셀 약 4m, 자료 약 30m), 6km 단면은 z13(픽셀 약 15m)로 읽어 타일 수를 줄인다.
-    const [near, far] = await Promise.all([elevationAt([[latitude, longitude], ...centers], 15, options), elevationAt(ray, 13, options)]);
-    if ([...near, ...far].some(v => !Number.isFinite(v))) throw new Error('고도 값이 비어 있습니다.');
+    const [ring, far] = await Promise.all([elevationAt([[latitude, longitude], ...centers].flatMap(groundRing), 15, options), elevationAt(ray, 13, options)]);
+    if ([...ring, ...far].some(v => !Number.isFinite(v))) throw new Error('고도 값이 비어 있습니다.');
+    const near = Array.from({ length: ring.length / 17 }, (_, i) => Math.min(...ring.slice(i * 17, i * 17 + 17)));
     const ground = near[0];
     const features = result.geojson.features.map((f, i) => ({ ...f, properties: { ...f.properties, base: Math.round((near[1 + i] - ground) * 10) / 10 } }));
     let next = 0;
-    const horizon = Array.from({ length: 360 / AZIMUTH_STEP }, (_, k) => SUN_AZIMUTH(k * AZIMUTH_STEP) ? HORIZON_STEPS.map(d => ({ d, h: far[next++] - ground })) : []);
+    const horizon = Array.from({ length: 360 / AZIMUTH_STEP }, (_, k) => SUN_AZIMUTH(k * AZIMUTH_STEP) ? despike(HORIZON_STEPS.map(() => far[next++])).map((h, i) => ({ d: HORIZON_STEPS[i], h: h - ground })) : []);
     return { ...result, geojson: { ...result.geojson, features }, terrain: { ground: Math.round(ground * 10) / 10, horizon, source: 'aws-terrarium-srtm30' } };
   } catch (error) {
     return { ...result, terrain: null, terrainError: error.message };

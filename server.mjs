@@ -1,7 +1,7 @@
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { resolve, extname, sep } from 'node:path';
-import { searchPlaces, nearbyBuildings, windClimate } from './src/place-data.mjs';
+import { searchPlaces, nearbyBuildings, windClimate, bareTerrainTile } from './src/place-data.mjs';
 import { publicAssetAllowed } from './src/public-path.mjs';
 
 const root = process.cwd();
@@ -18,6 +18,13 @@ const server = http.createServer(async (req, res) => {
       const status = /입력|좌표/.test(error.message) ? 400 : 502;
       res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify({ error: error.message }));
     }
+    return;
+  }
+  // 지도 지형 면용 맨땅 고도 타일(건물 봉우리를 지운 Terrarium PNG)
+  const dem = url.pathname.match(/^\/api\/terrain\/(\d+)\/(\d+)\/(\d+)\.png$/);
+  if (dem) {
+    try { res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=86400' }).end(await bareTerrainTile(dem[1], dem[2], dem[3])); }
+    catch (error) { res.writeHead(/입력/.test(error.message) ? 400 : 502).end(); }
     return;
   }
   if (url.pathname === '/vworld3d') {
