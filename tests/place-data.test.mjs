@@ -127,3 +127,13 @@ test('기상청 ASOS 실측 바람: 가까운 관측소를 고르고 쪽 나눔�
   assert.match(era.fallback, /인증 오류/);
   assert.ok(!JSON.stringify(era).includes('serviceKey'));
 });
+
+test('고도 자료의 건물 봉우리 지우기: 좁은 봉우리는 없애고 넓은 산은 남긴다', async () => {
+  const { despike, groundRing } = await import('../src/place-data.mjs');
+  assert.deepEqual(despike([30, 30, 85, 30, 30]), [30, 30, 30, 30, 30]); // 폭 100m 건물
+  assert.deepEqual(despike([30, 90, 90, 90, 90, 30]), [30, 30, 90, 90, 30, 30]); // 폭 400m 산 가운데는 남음
+  const ring = groundRing([37.5, 127]);
+  assert.equal(ring.length, 17);
+  const far = Math.max(...ring.map(([la, lo]) => Math.hypot((la - 37.5) * 111320, (lo - 127) * 111320 * Math.cos(37.5 * Math.PI / 180))));
+  assert.ok(far > 119 && far < 121);
+});

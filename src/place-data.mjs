@@ -195,6 +195,14 @@ export async function elevationAt(points, zoom, options) {
 }
 // 해는 우리나라에서 방위 약 55°~305° 안에서만 뜨고 지므로 북쪽 방위는 계산하지 않는다. 타일을 한 번 받으면 표본 수는 비용이 없어 촘촘하게 잡는다.
 export const HORIZON_STEPS = Array.from({ length: 59 }, (_, i) => 200 + i * 100); // 200m~6km, 100m 간격
+// 고도 자료(SRTM, 레이더)는 서울 도심처럼 건물이 빽빽한 곳에서 건물 높이를 땅으로 잡는다(시청 주변 +50m 봉우리).
+// 그래서 땅 높이 = 점과 둘레 60m·120m 각 8곳 중 최저값(건물 사이 땅), 지평선 단면은 이웃 표본과의 최저값으로 폭 100~200m 봉우리(건물)를 지운다.
+// 남산·인왕산처럼 수백 m 넓은 산은 남는다. ponytail: 경사지에선 땅이 최대 (경사×120m)만큼 낮게 잡힘. 정확히는 국토지리정보원 5m 수치표고(맨땅).
+export const GROUND_RING = 60;
+export const groundRing = ([lat, lon]) => [[lat, lon], ...[GROUND_RING, GROUND_RING * 2].flatMap(r => Array.from({ length: 8 }, (_, k) => {
+  const a = (k + r / GROUND_RING / 2) * Math.PI / 4; return [lat + r * Math.cos(a) / 111_320, lon + r * Math.sin(a) / (111_320 * Math.cos(lat * Math.PI / 180))];
+}))];
+export const despike = hs => hs.map((h, i) => Math.min(h, hs[i - 1] ?? h, hs[i + 1] ?? h));
 const AZIMUTH_STEP = 5, SUN_AZIMUTH = az => az >= 50 && az <= 310;
 async function withTerrain(result, latitude, longitude, options) {
   try {
@@ -204,12 +212,13 @@ async function withTerrain(result, latitude, longitude, options) {
     for (let az = 0; az < 360; az += AZIMUTH_STEP) if (SUN_AZIMUTH(az)) for (const d of HORIZON_STEPS)
       ray.push([latitude + d * Math.cos(az * Math.PI / 180) / m, longitude + d * Math.sin(az * Math.PI / 180) / (m * cos)]);
     // 주소·건물은 z15(픽셀 약 4m, 자료 약 30m), 6km 단면은 z13(픽셀 약 15m)로 읽어 타일 수를 줄인다.
-    const [near, far] = await Promise.all([elevationAt([[latitude, longitude], ...centers], 15, options), elevationAt(ray, 13, options)]);
-    if ([...near, ...far].some(v => !Number.isFinite(v))) throw new Error('고도 값이 비어 있습니다.');
+    const [ring, far] = await Promise.all([elevationAt([[latitude, longitude], ...centers].flatMap(groundRing), 15, options), elevationAt(ray, 13, options)]);
+    if ([...ring, ...far].some(v => !Number.isFinite(v))) throw new Error('고도 값이 비어 있습니다.');
+    const near = Array.from({ length: ring.length / 17 }, (_, i) => Math.min(...ring.slice(i * 17, i * 17 + 17)));
     const ground = near[0];
     const features = result.geojson.features.map((f, i) => ({ ...f, properties: { ...f.properties, base: Math.round((near[1 + i] - ground) * 10) / 10 } }));
     let next = 0;
-    const horizon = Array.from({ length: 360 / AZIMUTH_STEP }, (_, k) => SUN_AZIMUTH(k * AZIMUTH_STEP) ? HORIZON_STEPS.map(d => ({ d, h: far[next++] - ground })) : []);
+    const horizon = Array.from({ length: 360 / AZIMUTH_STEP }, (_, k) => SUN_AZIMUTH(k * AZIMUTH_STEP) ? despike(HORIZON_STEPS.map(() => far[next++])).map((h, i) => ({ d: HORIZON_STEPS[i], h: h - ground })) : []);
     return { ...result, geojson: { ...result.geojson, features }, terrain: { ground: Math.round(ground * 10) / 10, horizon, source: 'aws-terrarium-srtm30' } };
   } catch (error) {
     return { ...result, terrain: null, terrainError: error.message };
