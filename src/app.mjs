@@ -1,6 +1,6 @@
 import { WALLS, add, scale, direction, rotate, windowPosition, windowBearing, rectangle, directSunAt, firstBuildingHit, rad, floorPatch, projectAlong, exitPoint } from './geometry.mjs';
 import { solarPosition, dailyIntervals, solsticeVerdict } from './solar.mjs';
-import { normalizeBuildings, estimateMissingHeights, geojsonCenter, pickHomeBuilding, toLocal, wallAnchor } from './geodata.mjs';
+import { normalizeBuildings, estimateMissingHeights, geojsonCenter, pickHomeBuilding, toLocal, wallAnchor, wallHit } from './geodata.mjs';
 import { fitCamera, drawNeighborhood, pointInPolygon } from './neighborhood3d.mjs';
 import { facadeColor, createRealMap } from './map3d.mjs';
 import { SEASONS, SECTOR_NAMES, windowWind, roomVentilation, windGrade, draftShare, windPeriod, prevailing, windAtHeight, windHotspots } from './wind.mjs';
@@ -135,15 +135,29 @@ $('buildingFile').addEventListener('change', async event => {
   } catch (error) { $('dataStatus').textContent = `불러오기 실패: ${error.message}`; }
 });
 $('homeBuilding').addEventListener('change', event => { homeId = event.target.value; provisionalId = null; roomAnchor = null; render(); });
-// 선택 건물에서 클릭 지점과 가장 가까운 외벽에 창문을 두고, 방을 그 벽 안쪽에 붙인다(창문 = 방의 '남쪽' 벽, 회전으로 방향 맞춤).
-function placeWindowAt(point) {
+// 선택 건물의 클릭한 외벽에 창문을 두고, 방을 그 벽 안쪽에 붙인다(창문 = 방의 '남쪽' 벽, 회전으로 방향 맞춤).
+// ray(3D 지도 클릭 광선)가 있으면 광선이 처음 닿는 벽과 높이(→ 층수)를 쓰고, 없으면(2D 평면도) 클릭점과 가장 가까운 벽.
+// 방(폭 room.width)은 그 벽 구간 안에 들어오게 밀어 넣고, 창은 클릭한 자리에 남도록 창 위치(offset)로 보정한다.
+function placeWindowAt(point, ray) {
   const home = importedBuildings?.find(building => building.id === homeId);
-  const anchor = home && wallAnchor(home.footprint, point);
+  if (!home) return;
+  const base = terrain ? terrain.ground + (home.base || 0) : ray?.ground.z ?? 0; // 해발 m(home.base는 주소 지반고 기준 차이)
+  const anchor = (ray && home.height != null && wallHit(home.footprint, base, home.height, ray.camera, ray.ground)) || wallAnchor(home.footprint, point);
   if (!anchor) return;
-  settings.wall = 'south'; $('wall').value = 'south'; current().offset = 0; storeSelected();
+  settings.wall = 'south'; $('wall').value = 'south';
   settings.rotation = Math.round(((anchor.bearing - 180 + 540) % 360) - 180); $('rotation').value = settings.rotation;
-  roomAnchor = add(anchor.point, scale(direction(anchor.bearing), -room.depth / 2));
-  $('dataStatus').textContent = `${home.name} 외벽에 창문을 배치했습니다 · 바깥 방향 ${labelBearing(anchor.bearing)}. 다른 외벽을 클릭하면 옮겨집니다.`;
+  const length = Math.hypot(anchor.b.x - anchor.a.x, anchor.b.y - anchor.a.y), e = { x: (anchor.b.x - anchor.a.x) / length, y: (anchor.b.y - anchor.a.y) / length };
+  const along = (anchor.point.x - anchor.a.x) * e.x + (anchor.point.y - anchor.a.y) * e.y;
+  const centerAlong = length >= room.width ? Math.max(room.width / 2, Math.min(length - room.width / 2, along)) : length / 2;
+  const wallCenter = add(anchor.a, scale(e, centerAlong)), ex = rotate({ x: 1, y: 0 }, settings.rotation);
+  current().offset = (anchor.point.x - wallCenter.x) * ex.x + (anchor.point.y - wallCenter.y) * ex.y; storeSelected();
+  roomAnchor = add(wallCenter, scale(direction(anchor.bearing), -room.depth / 2));
+  let floorNote = '';
+  if (anchor.z != null && home.height != null) {
+    const floor = Math.max(1, Math.min(Number($('floor').max), Math.floor((anchor.z - base) / 2.8) + 1));
+    settings.floor = String(floor); $('floor').value = floor; floorNote = ` · 클릭한 높이 약 ${Math.round(anchor.z - base)}m → ${floor}층`;
+  }
+  $('dataStatus').textContent = `${home.name} 외벽에 창문을 배치했습니다 · 바깥 방향 ${labelBearing(anchor.bearing)}${floorNote}. 다른 외벽을 클릭하면 옮겨집니다.`;
   render();
 }
 $('map').addEventListener('click', event => {
@@ -879,8 +893,8 @@ async function initializeRealMap() {
   try {
     realMap = await createRealMap({
       container: element,
-      onSelect(id, lngLat) {
-        if (id === homeId && lngLat) { placeWindowAt(toLocal(lngLat, site)); return; }
+      onSelect(id, lngLat, ray) {
+        if (id === homeId && lngLat) { placeWindowAt(toLocal(lngLat, site), ray); return; }
         if (importedBuildings?.some(building => building.id === id)) {
           homeId = id; provisionalId = null; roomAnchor = null; $('homeBuilding').value = id;
           $('dataStatus').textContent = `${$('homeBuilding').selectedOptions[0]?.text ?? '건물'} 선택 · 같은 건물을 다시 클릭하면 클릭한 외벽에 창문을 배치합니다.`;

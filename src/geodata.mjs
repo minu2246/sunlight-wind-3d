@@ -130,11 +130,29 @@ export function wallAnchor(footprint, point) {
     if (length < 1e-6) continue;
     const t = Math.max(0, Math.min(1, ((point.x - a.x) * ex + (point.y - a.y) * ey) / length ** 2));
     const q = { x: a.x + ex * t, y: a.y + ey * t }, distance = Math.hypot(point.x - q.x, point.y - q.y);
-    if (!best || distance < best.distance) best = { point: q, normal: { x: ey / length, y: -ex / length }, distance };
+    if (!best || distance < best.distance) best = { point: q, normal: { x: ey / length, y: -ex / length }, distance, a, b };
   }
   if (!best) return null;
   const probe = { x: best.point.x + best.normal.x * .3, y: best.point.y + best.normal.y * .3 };
   if (buildingAtLocation([{ footprint }], probe)) best.normal = { x: -best.normal.x, y: -best.normal.y };
   const bearing = (Math.atan2(best.normal.x, best.normal.y) * 180 / Math.PI + 360) % 360;
-  return { point: best.point, bearing, distance: best.distance };
+  return { point: best.point, bearing, distance: best.distance, a: best.a, b: best.b };
+}
+
+// 3D 지도에서 클릭한 화면 광선(카메라 → 땅에 닿은 점, 지역 좌표 m·해발 z)이 건물 외벽에 처음 닿는 곳.
+// 땅 위 클릭 좌표는 외벽보다 뒤쪽 땅이라 그대로 쓰면 엉뚱한 벽이 잡히므로, 벽 면(바닥 base ~ base+height)과 직접 교차시킨다.
+// 반환: wallAnchor 결과 + z(해발 높이). 벽에 안 닿으면(옥상 클릭 등) 옥상 면과의 교점을 가장 가까운 외벽으로 보낸다.
+export function wallHit(footprint, base, height, camera, ground) {
+  const d = { x: ground.x - camera.x, y: ground.y - camera.y, z: ground.z - camera.z };
+  let best = null;
+  footprint.forEach((a, i) => {
+    const b = footprint[(i + 1) % footprint.length], ex = b.x - a.x, ey = b.y - a.y, den = d.x * ey - d.y * ex;
+    if (Math.abs(den) < 1e-9) return;
+    const t = ((a.x - camera.x) * ey - (a.y - camera.y) * ex) / den, u = ((a.x - camera.x) * d.y - (a.y - camera.y) * d.x) / den, z = camera.z + d.z * t;
+    if (t > 0 && u >= 0 && u <= 1 && z >= base - .5 && z <= base + height + .5 && (!best || t < best.t)) best = { t, point: { x: camera.x + d.x * t, y: camera.y + d.y * t }, z };
+  });
+  if (!best && d.z < 0) { const t = (base + height - camera.z) / d.z; const p = { x: camera.x + d.x * t, y: camera.y + d.y * t }; if (t > 0 && buildingAtLocation([{ footprint }], p)) best = { point: p, z: base + height }; }
+  if (!best) return null;
+  const anchor = wallAnchor(footprint, best.point);
+  return anchor && { ...anchor, z: Math.min(base + height, best.z) };
 }

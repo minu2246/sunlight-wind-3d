@@ -92,3 +92,18 @@ test('높이 자료가 없는 건물은 소형이면 3m, 아니면 주변 건물
   assert.deepEqual([by.big.height, by.big.heightSource], [15, 'nearby']); // 60m 안 12·15·30의 중앙값
   assert.equal(by.far.height, 15); // 주변에 없으면 전체 중앙값
 });
+
+test('3D 클릭 광선이 처음 닿는 외벽과 높이를 찾는다', async () => {
+  const { wallHit } = await import('../src/geodata.mjs');
+  const fp = [{ x: 0, y: 0 }, { x: 20, y: 0 }, { x: 20, y: 10 }, { x: 0, y: 10 }]; // 20×10, 높이 30, 바닥 해발 50
+  // 남쪽 위 하늘에서 북쪽으로 내려다보며 남쪽 벽 높은 곳을 클릭: 땅에 닿는 점은 건물 뒤(북쪽)지만 남쪽 벽이 잡혀야 한다
+  const hit = wallHit(fp, 50, 30, { x: 5, y: -100, z: 120 }, { x: 5, y: 50, z: 50 });
+  assert.equal(Math.round(hit.bearing), 180);
+  assert.equal(Math.round(hit.point.y), 0);
+  assert.equal(Math.round(hit.z), 73); // 120 − 70×(100/150)
+  // 옥상 클릭: 옥상 면 교점에서 가장 가까운 벽(동쪽)
+  const roof = wallHit(fp, 50, 30, { x: 19, y: 5, z: 300 }, { x: 19, y: 5, z: 50 });
+  assert.equal(Math.round(roof.bearing), 90);
+  assert.equal(roof.z, 80);
+  assert.equal(wallHit(fp, 50, 30, { x: 5, y: -100, z: 300 }, { x: 5, y: 50, z: 50 }), null); // 건물 위로 지나감
+});

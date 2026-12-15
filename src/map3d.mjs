@@ -1,4 +1,5 @@
 import { direction, windowPosition, windowBearing } from './geometry.mjs';
+import { toLocal } from './geodata.mjs';
 
 const R = 6378137;
 const toRadians = degrees => degrees * Math.PI / 180;
@@ -157,10 +158,21 @@ export async function createRealMap({ container, onSelect, onStatus }) {
     'line-width': ['interpolate', ['linear'], ['zoom'], 14, 2, 17, 4.5],
     'line-gradient': ['interpolate', ['linear'], ['line-progress'], 0, 'rgba(36,110,160,0)', .6, 'rgba(36,110,160,.55)', 1, 'rgba(20,95,150,.95)']
   } }, 'analysis-buildings-3d');
+  // 클릭한 화면 광선: 카메라 위치(지역 좌표·해발 m)와 광선이 땅에 닿은 점. 카메라는 MapLibre 기본 시야각(36.87°)으로
+  // 화면 중심점에서 pitch·bearing 반대쪽으로 cameraToCenterDistance만큼 떨어져 있다(이 판에는 카메라 위치 API가 없다).
+  const clickRay = lngLat => {
+    if (!raySite) return null;
+    const c = map.getCenter(), pitch = toRadians(map.getPitch()), bearing = toRadians(map.getBearing());
+    const ppm = 512 * 2 ** map.getZoom() / (2 * Math.PI * R * Math.cos(toRadians(c.lat)));
+    const dist = map.getCanvas().clientHeight / 2 / Math.tan(toRadians(36.8699) / 2) / ppm, center = toLocal([c.lng, c.lat], raySite);
+    return { camera: { x: center.x - Math.sin(bearing) * Math.sin(pitch) * dist, y: center.y - Math.cos(bearing) * Math.sin(pitch) * dist, z: map.getCenterElevation() + Math.cos(pitch) * dist },
+      ground: { ...toLocal([lngLat.lng, lngLat.lat], raySite), z: map.queryTerrainElevation(lngLat) ?? 0 } };
+  };
+  let raySite = null;
   for (const layer of ['analysis-buildings-3d', 'analysis-roofs-3d']) {
     map.on('click', layer, event => {
       const id = event.features?.[0]?.id;
-      if (id !== undefined) onSelect(String(id), [event.lngLat.lng, event.lngLat.lat]);
+      if (id !== undefined) onSelect(String(id), [event.lngLat.lng, event.lngLat.lat], clickRay(event.lngLat));
     });
     map.on('mouseenter', layer, () => { map.getCanvas().style.cursor = 'pointer'; });
     map.on('mouseleave', layer, () => { map.getCanvas().style.cursor = ''; });
@@ -213,6 +225,7 @@ export async function createRealMap({ container, onSelect, onStatus }) {
         map.getSource('wind-gusts').setData({ type: 'FeatureCollection', features: (buildings && gusts || []).map(g => ({ type: 'Feature', properties: { type: g.type },
           geometry: { type: 'Polygon', coordinates: [Array.from({ length: 33 }, (_, i) => toLongitudeLatitude({ x: g.x + g.r * Math.cos(i / 16 * Math.PI), y: g.y + g.r * Math.sin(i / 16 * Math.PI) }, site))] } })) });
       }
+      raySite = site;
       const location = `${site.latitude},${site.longitude}`;
       if (location !== lastSite) {
         map.flyTo({ center: [site.longitude, site.latitude], zoom: 16.5, pitch: 60, bearing: map.getBearing(), duration: lastSite ? 900 : 0 });
