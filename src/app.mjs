@@ -364,6 +364,8 @@ function drawMap(list, bearing, position, sun) {
     ctx.beginPath(); road.points.forEach((p, i) => { const q = xy(p); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); });
     ctx.strokeStyle = color; ctx.lineWidth = Math.max(1.5, road.width * unit) + extra; ctx.stroke();
   }
+  for (const road of roads) if (road.width >= 10 && road.width * unit > 6) { // 큰 길 가운데 노란 선(지도처럼)
+    ctx.beginPath(); road.points.forEach((p, i) => { const q = xy(p); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); }); ctx.strokeStyle = '#f2c230'; ctx.lineWidth = 1.2; ctx.stroke(); }
   ctx.restore();
   for (const b of list) { polygon(b.footprint, b.color); const center = xy(buildingCenter(b)); ctx.fillStyle='#fff'; ctx.font='bold 11px sans-serif'; ctx.textAlign='center'; ctx.fillText(b.height === null ? '?' : `${Math.round(b.height)}m`, center.x, center.y); }
   polygon(home ? home.footprint : rectangle(0,0,15,13), '#f8d9c2', '#e4783d'); // 내 건물: 3D 지도와 같은 주황 강조
@@ -537,18 +539,24 @@ function drawRoom3d() {
     // 창밖: 땅과 주변 건물(실제 좌표를 방 기준으로 변환, 땅은 내 층 바닥보다 (층-1)×2.8m 아래). 먼 건물부터 그린다.
     const base = (floor - 1) * H;
     sunDot();
-    path([{ x: -3000, y: -3000, z: -base }, { x: 3000, y: -3000, z: -base }, { x: 3000, y: 3000, z: -base }, { x: -3000, y: 3000, z: -base }]); ctx.fillStyle = mixHex('#1f2a28', '#9db0a4', dl); ctx.fill();
+    path([{ x: -3000, y: -3000, z: -base }, { x: 3000, y: -3000, z: -base }, { x: 3000, y: 3000, z: -base }, { x: -3000, y: 3000, z: -base }]); ctx.fillStyle = mixHex('#1f2422', '#a9ad9f', dl); ctx.fill();
     const local = p => rotate({ x: p.x - room.center.x, y: p.y - room.center.y }, -room.rotation);
-    ctx.beginPath();
-    for (const road of roads) {
-      const pts = road.points.map(local), half = road.width / 2;
-      for (let i = 1; i < pts.length; i++) {
-        const a = pts[i - 1], b = pts[i], len = Math.hypot(b.x - a.x, b.y - a.y); if (len < .01 || Math.min(Math.hypot(a.x, a.y), Math.hypot(b.x, b.y)) > 400) continue;
-        const n = { x: -(b.y - a.y) / len * half, y: (b.x - a.x) / len * half }, ex = { x: (b.x - a.x) / len * half * .5, y: (b.y - a.y) / len * half * .5 }; // 끝을 조금 늘려 꺾인 곳 틈을 메움
-        path([{ x: a.x - ex.x + n.x, y: a.y - ex.y + n.y, z: -base }, { x: b.x + ex.x + n.x, y: b.y + ex.y + n.y, z: -base }, { x: b.x + ex.x - n.x, y: b.y + ex.y - n.y, z: -base }, { x: a.x - ex.x - n.x, y: a.y - ex.y - n.y, z: -base }], false);
-      }
-    }
-    ctx.fillStyle = mixHex('#15191c', '#6f7775', dl); ctx.fill('nonzero');
+    // 길: 인도(밝은 보도블록) → 연석 → 아스팔트 → 차선 순서로 땅 위에 깐다. 선분마다 길 방향(t)·옆 방향(n)으로 띠를 만든다.
+    // 차선: 폭 10m 이상은 가운데 노란 겹선 + 흰 점선 차로 경계, 7m 골목은 흰 점선 가운데선, 더 좁은 길은 선 없음. 점선은 150m 안만.
+    const segs = [];
+    for (const road of roads) { const pts = road.points.map(local);
+      for (let k = 1; k < pts.length; k++) { const a = pts[k - 1], b = pts[k], len = Math.hypot(b.x - a.x, b.y - a.y);
+        if (len < .01 || Math.min(Math.hypot(a.x, a.y), Math.hypot(b.x, b.y)) > 400) continue;
+        segs.push({ a, b, len, w: road.width, t: { x: (b.x - a.x) / len, y: (b.y - a.y) / len }, near: Math.min(Math.hypot(a.x - eye.x, a.y - eye.y), Math.hypot(b.x - eye.x, b.y - eye.y)) }); } }
+    const strip = (g, s0, s1, o0, o1, z = -base) => { const p = (s, o) => ({ x: g.a.x + g.t.x * s - g.t.y * o, y: g.a.y + g.t.y * s + g.t.x * o, z }); return [p(s0, o0), p(s1, o0), p(s1, o1), p(s0, o1)]; };
+    const layer = (color, make) => { ctx.beginPath(); for (const g of segs) for (const q of make(g)) path(q, false); ctx.fillStyle = color; ctx.fill('nonzero'); };
+    const half = g => g.w / 2, ext = g => Math.min(g.w / 2, 4); // 끝을 늘려 꺾인 곳·교차로 틈을 메움
+    layer(mixHex('#2b2c2b', '#cfcac0', dl), g => [strip(g, -ext(g) - 2, g.len + ext(g) + 2, -half(g) - 2.2, half(g) + 2.2)]); // 인도
+    layer(mixHex('#3a3a38', '#e9e6de', dl), g => [strip(g, -ext(g), g.len + ext(g), -half(g) - .25, half(g) + .25)]); // 연석
+    layer(mixHex('#121416', '#50565a', dl), g => [strip(g, -ext(g), g.len + ext(g), -half(g), half(g))]); // 아스팔트
+    const dashes = (g, o, dash = 3, gap = 5) => { if (g.near > 150) return []; const out = []; for (let s0 = 0; s0 < g.len; s0 += dash + gap) out.push(strip(g, s0, Math.min(g.len, s0 + dash), o - .07, o + .07)); return out; };
+    layer(mixHex('#6b5a22', '#f2c230', dl), g => g.w >= 10 ? [strip(g, 0, g.len, -.2, -.08), strip(g, 0, g.len, .08, .2)] : []); // 가운데 노란 겹선
+    layer(mixHex('#5d5d5a', '#f4f4ef', dl), g => g.w >= 10 ? [...dashes(g, g.w / 4), ...dashes(g, -g.w / 4)] : g.w >= 7 ? dashes(g, 0) : []); // 흰 점선
     const blocks = list.map(b => ({ b, pts: b.footprint.map(local) })).map(o => ({ ...o, d: o.pts.reduce((s, p) => s + Math.hypot(p.x - eye.x, p.y - eye.y), 0) / o.pts.length })).sort((a, b) => b.d - a.d);
     // 외벽: 건물별 고정 색 + 해 쪽 면은 밝게, 반대쪽은 어둡게. 400m 이내는 층 띠, 250m 이내는 층마다 창(80m 이내는 창틀까지)을 그린다.
     // ponytail: 실제 외관 사진·재질 자료가 아니라 그럴듯한 표현일 뿐이다.
