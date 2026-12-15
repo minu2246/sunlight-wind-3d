@@ -30,7 +30,7 @@ function selectBuildings(result, label, pnu) {
   const parsed = normalizeBuildings(result.geojson, site, { radius: 400 });
   if (!parsed.buildings.length) throw new Error('이 위치 근처에 표시 가능한 건물이 없습니다. 다른 장소를 선택하세요.');
   importedBuildings = estimateMissingHeights(parsed.buildings);
-  terrain = result.terrain || null;
+  terrain = result.terrain || null; syncVworld();
   const selector = $('homeBuilding'); selector.replaceChildren();
   for (const building of importedBuildings) selector.add(new Option(`${building.name} · ${heightNote(building)}`, building.id));
   selector.disabled = false;
@@ -49,7 +49,7 @@ async function loadPlace(place) {
   try {
     const result = await json(`/api/buildings?lat=${encodeURIComponent(place.lat)}&lon=${encodeURIComponent(place.lon)}`);
     if (version !== requestVersion) return;
-    site.latitude = place.lat; site.longitude = place.lon;
+    site.latitude = place.lat; site.longitude = place.lon; syncVworld();
     loadWind(place.lat, place.lon);
     selectBuildings(result, place.name, place.pnu);
   } catch (error) { if (version === requestVersion) $('dataStatus').textContent = `건물 불러오기 실패: ${error.message}`; }
@@ -887,6 +887,18 @@ $('map').addEventListener('wheel', event => {
   render();
 }, { passive: false });
 window.addEventListener('resize',render);render();
+// 브이월드 3D 지도(표시 전용) 켜기·끄기. 켜면 MapLibre 지도 대신 iframe을 보이고, 장소가 바뀌면 그 위치로 다시 띄운다.
+let vworldOn = false, vworldAt = '';
+function syncVworld() {
+  const frame = $('vworld3d'), at = `${site.latitude},${site.longitude}`;
+  const at2 = at + `:${terrain?.ground ?? ""}`;
+  frame.hidden = !vworldOn; $('vworldNote').hidden = !vworldOn;
+  if (realMap) { $('realMap').hidden = vworldOn; if (!vworldOn) realMap.resize(); }
+  if (vworldOn && at2 !== vworldAt) { vworldAt = at2; frame.src = `/vworld3d?lat=${encodeURIComponent(site.latitude)}&lon=${encodeURIComponent(site.longitude)}${terrain ? `&ground=${terrain.ground}` : ""}`; }
+}
+$('vworldToggle').addEventListener('click', () => {
+  vworldOn = !vworldOn; $('vworldToggle').setAttribute('aria-pressed', vworldOn); $('vworldToggle').textContent = vworldOn ? '분석 지도 보기' : '브이월드 3D 보기'; syncVworld();
+});
 async function initializeRealMap() {
   const element = $('realMap'), status = $('realMapStatus');
   element.hidden = false;
