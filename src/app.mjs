@@ -1,5 +1,5 @@
 import { WALLS, add, scale, direction, rotate, windowPosition, windowBearing, rectangle, directSunAt, firstBuildingHit, rad, floorPatch, projectAlong, exitPoint } from './geometry.mjs';
-import { solarPosition, dailyIntervals } from './solar.mjs';
+import { solarPosition, dailyIntervals, solsticeVerdict } from './solar.mjs';
 import { normalizeBuildings, estimateMissingHeights, geojsonCenter, pickHomeBuilding, toLocal, wallAnchor } from './geodata.mjs';
 import { fitCamera, drawNeighborhood, pointInPolygon } from './neighborhood3d.mjs';
 import { facadeColor, createRealMap } from './map3d.mjs';
@@ -826,6 +826,12 @@ function render(){
   const judgement=sunFor(win,sun);
   const day=dailyIntervals({date:settings.date,...site,evaluate:s=>{const r=all.map(w=>sunFor(w,s));return r.find(x=>x.possible===true)??r.find(x=>x.possible===null)??r[0];}});
   const intervals=day.intervals;
+  // 동지 일조 기준: 선택한 연도의 12월 22일(동지 무렵) 하루를 같은 창문들로 따로 계산한다.
+  // ponytail: 동지 날짜를 22일로 고정. 해에 따라 21일이지만 태양 위치 차이는 무시할 만큼 작다.
+  const solsticeDay=dailyIntervals({date:`${settings.date.slice(0,4)}-12-22`,...site,evaluate:s=>{const r=all.map(w=>sunFor(w,s));return r.find(x=>x.possible===true)??r.find(x=>x.possible===null)??r[0];}});
+  const sv=solsticeVerdict(solsticeDay), hm=m=>`${Math.floor(m/60)}시간${m%60?` ${m%60}분`:''}`;
+  $('solsticeStatus').textContent=sv.ok?'충족':sv.unknown?'판정 불확실':'미달';$('solsticeStatus').className=`solstice-badge ${sv.ok?'ok':sv.unknown?'unknown':'fail'}`;
+  $('solsticeText').textContent=`동지(12월 22일) 9~15시 최장 연속 ${hm(sv.continuous)} (기준 2시간) · 8~16시 합계 ${hm(sv.total)} (기준 4시간)`+(solsticeDay.intervals.length?` · 직사광 ${solsticeDay.intervals.map(i=>`${formatMinute(i.start)}–${formatMinute(i.end)}`).join(', ')}`:' · 직사광 없음')+(sv.unknown&&!sv.ok?' · 높이 미상 건물 때문에 일부 시간 판정 불가':'');
   $('rotationText').textContent=`${settings.rotation}°`;$('floorText').textContent=`${floor}층`;$('timeText').textContent=formatMinute(minute);
   $('bearing').textContent=labelBearing(bearing);
   $('confirmation').textContent=`이 창문은 ${labelBearing(bearing)}을 향합니다. 지도에서 주황색 화살표 쪽을 확인하세요.`;
