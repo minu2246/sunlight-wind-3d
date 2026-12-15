@@ -8,7 +8,7 @@
 - 지형: Open-Meteo 고도(Copernicus 90m)로 건물 바닥 높이 차와 산·언덕 차폐 반영 (1d0866d). 국토지리정보원 5m DEM은 보류 (e021c68).
 - 높이 미상 건물: 소형 3m / 주변 중앙값으로 추정, "판정 불가" 구간 제거 (9eba516).
 - 바람: 05 패널(계절 바람장미, 창문별 바람 받는 정도, 맞통풍, 겨울 찬바람) (dae5663), 낮·밤 구분과 02 지도·03 3D 화살표 (9271cf1), 실제 지도 3D 화살표 (f4b885e), 03 3D 움직이는 바람 줄기 (c5fa1e3 → e90a177 고정 바람길·창밖 흐름·상황별 문구로 개선, 사용자 확인 "아까보단 좀 나음").
-- 실제 지도 3D 지형: `map3d.mjs`에서 AWS Terrarium raster-dem(최대 z15)으로 `setTerrain` + hillshade(라벨 아래). 분석 건물(fill-extrusion)은 지형 위에 얹히므로 `base`를 따로 더하지 않는다. 보기용이며 계산(Open-Meteo)과 출처가 달라 관저동 기준 지면이 74m 대 84m로 차이가 난다.
+- 실제 지도 3D 지형: `map3d.mjs`에서 AWS Terrarium raster-dem(최대 z15)으로 `setTerrain`(보기용 3배 과장, `TERRAIN_EXAGGERATION`) + 강화한 hillshade(라벨 아래). 분석 건물(fill-extrusion)은 지형 위에 얹히므로 `base`를 따로 더하지 않는다. 보기용이며 계산(Open-Meteo)과 출처가 달라 관저동 기준 지면이 74m 대 84m로 차이가 난다.
 - 외부 서비스(모두 키 불필요): Open-Meteo Elevation(분당 약 600지점 한도, 검색 1회 약 420지점), Open-Meteo Archive(ERA5, 연도별 병렬 요청). 둘 다 서버에서 호출하고 캐시한다.
 
 ## 현재 상태

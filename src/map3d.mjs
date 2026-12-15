@@ -50,6 +50,7 @@ export function windArrow(room, site, top, roofHeight = 14) {
     geometry: { type: 'Polygon', coordinates: [ring.map(p => toLongitudeLatitude(p, site))] } }] };
 }
 
+export const TERRAIN_EXAGGERATION = 3;
 export async function createRealMap({ container, onSelect, onStatus }) {
   const maplibregl = await import('https://unpkg.com/maplibre-gl@6.22.0/dist/maplibre-gl.mjs');
   // maplibre-gl 6에는 supported()가 없어 WebGL 컨텍스트를 직접 확인한다.
@@ -74,8 +75,8 @@ export async function createRealMap({ container, onSelect, onStatus }) {
     attribution: '<a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Terrain: Tilezen/AWS</a>' };
   map.addSource('terrain-dem', dem);
   map.addSource('hillshade-dem', dem);
-  map.addLayer({ id: 'terrain-hillshade', source: 'hillshade-dem', type: 'hillshade', paint: { 'hillshade-exaggeration': .35, 'hillshade-shadow-color': '#5a5040' } }, label);
-  map.setTerrain({ source: 'terrain-dem', exaggeration: 1 });
+  map.addLayer({ id: 'terrain-hillshade', source: 'hillshade-dem', type: 'hillshade', paint: { 'hillshade-exaggeration': .8, 'hillshade-shadow-color': '#3d3324', 'hillshade-highlight-color': '#fffaf0', 'hillshade-illumination-anchor': 'map' } }, label);
+  map.setTerrain({ source: 'terrain-dem', exaggeration: TERRAIN_EXAGGERATION }); // 보기용 과장: 높낮이만 커지고 건물 높이는 그대로
   map.addSource('osm-3d', { type: 'vector', url: 'https://tiles.openfreemap.org/planet' });
   map.addLayer({ id: 'osm-buildings-3d', source: 'osm-3d', 'source-layer': 'building', type: 'fill-extrusion', minzoom: 14,
     filter: ['!=', ['get', 'hide_3d'], true], paint: {
