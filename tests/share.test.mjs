@@ -16,6 +16,17 @@ test('공유 링크 상태를 담고 그대로 되살린다', () => {
   assert.equal(s.settings.floor, 7);
   assert.equal(s.settings.windows[0].offset, .12);
   assert.equal(s.settings.windows[1].wall, 'east');
+  assert.equal(s.settings.roomWidth, 6); // 예전 링크(방 크기 없음)는 기본값
+  assert.deepEqual(s.settings.furniture, []);
+});
+
+test('공유 링크에 방 크기·가구를 담는다', () => {
+  const settings = { roomWidth: 8, roomDepth: 4, furniture: [{ type: 'bed2', x: 1.234, y: -.5, rot: 90 }], rotation: 0, floor: 3, minute: 720, date: '2026-12-22', selectedWindow: 0,
+    windows: [{ wall: 'south', width: 1.8, height: 1.2, sill: .9, offset: 0 }] };
+  const s = decodeShare(encodeShare({ place: { name: 'x', lat: 36, lon: 127 }, home: null, anchor: null, settings }));
+  assert.equal(s.settings.roomWidth, 8);
+  assert.equal(s.settings.roomDepth, 4);
+  assert.deepEqual(s.settings.furniture, [{ type: 'bed2', x: 1.23, y: -.5, rot: 90 }]);
 });
 
 test('잘못되거나 범위를 벗어난 링크 값은 버린다', () => {

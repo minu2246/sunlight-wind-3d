@@ -112,3 +112,15 @@ test('하늘 산란광은 창 가까운 바닥일수록 크고 창 뒤쪽은 0',
   assert.equal(skyFactor({ x: 0, y: -1 }, a, b, .9, 2.1, inward), 0);
   assert.ok(near < .5); // 수직 창이 바닥 한 점에서 차지하는 몫은 절반보다 작다
 });
+
+test('가구 윗면에 직사광이 닿는지: 창을 지나고 다른 가구에 안 가려야', async () => {
+  const { sunReaches, convexHull } = await import('../src/geometry.mjs');
+  const el = 30 * Math.PI / 180, toSun = { x: 0, y: -Math.cos(el), z: Math.sin(el) }; // 정남, 고도 30°
+  const openings = [{ wall: 'south', a: { x: -.9, y: -2.5 }, b: { x: .9, y: -2.5 }, sill: .9, top: 2.1 }];
+  const p = { x: 0, y: 0, z: .5 }; // 창에서 2.5m, 높이 0.5m(침대 윗면): 창 평면에서 z = 0.5 + 2.5·tan30° ≈ 1.94
+  assert.equal(sunReaches(p, toSun, openings), true);
+  assert.equal(sunReaches(p, toSun, openings, [{ x0: -.6, y0: -1.6, x1: .6, y1: -1, h: 2 }]), false); // 앞에 옷장
+  assert.equal(sunReaches({ x: 3, y: 0, z: .5 }, toSun, openings), false); // 창 옆으로 비껴감
+  assert.equal(sunReaches({ x: 0, y: 2, z: .1 }, toSun, openings), false); // 너무 멀어 창 윗변 위로 지나감
+  assert.equal(convexHull([{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }, { x: .5, y: .5 }]).length, 4);
+});

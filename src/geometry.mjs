@@ -138,3 +138,43 @@ export function skyFactor(p, a, b, sill, top, inward, nu = 6, nv = 4) {
   }
   return sum;
 }
+
+// 상자(바닥 z=0 ~ 높이 h, 바닥 x0~x1·y0~y1)를 점 p에서 dir 방향으로 가는 반직선이 지나는지(슬랩 검사).
+export function rayHitsBox(p, dir, box) {
+  let lo = 1e-6, hi = Infinity;
+  for (const [axis, min, max] of [['x', box.x0, box.x1], ['y', box.y0, box.y1], ['z', 0, box.h]]) {
+    if (Math.abs(dir[axis]) < 1e-12) { if (p[axis] < min || p[axis] > max) return false; continue; }
+    let t0 = (min - p[axis]) / dir[axis], t1 = (max - p[axis]) / dir[axis];
+    if (t0 > t1) [t0, t1] = [t1, t0];
+    lo = Math.max(lo, t0); hi = Math.min(hi, t1);
+    if (lo > hi) return false;
+  }
+  return true;
+}
+
+// 방 안 점 p(방 좌표, m)에 지금 직사광이 닿는지. toSun: 해 쪽 단위 벡터(방 좌표).
+// openings: 지금 햇빛이 통과하는 창 조각 [{ wall, a, b, sill, top }]. boxes: 빛을 가릴 수 있는 가구 상자들.
+// 점에서 해 쪽으로 거슬러 가며 창 조각을 지나야 하고, 그 사이에 가구가 없어야 한다.
+export function sunReaches(p, toSun, openings, boxes = []) {
+  const through = openings.some(o => {
+    const axis = o.wall === 'north' || o.wall === 'south' ? 'y' : 'x', other = axis === 'y' ? 'x' : 'y';
+    if (Math.abs(toSun[axis]) < 1e-12) return false;
+    const t = (o.a[axis] - p[axis]) / toSun[axis];
+    if (t <= 0) return false;
+    const q = p[other] + toSun[other] * t, z = p.z + toSun.z * t;
+    return z >= o.sill && z <= o.top && q >= Math.min(o.a[other], o.b[other]) && q <= Math.max(o.a[other], o.b[other]);
+  });
+  return through && !boxes.some(box => rayHitsBox(p, toSun, box));
+}
+
+// 볼록 껍질(monotone chain). 가구 그림자 모양(바닥 윤곽 + 윗면을 바닥에 비춘 점들)에 쓴다.
+export function convexHull(points) {
+  const pts = [...points].sort((a, b) => a.x - b.x || a.y - b.y);
+  if (pts.length < 3) return pts;
+  const cross = (o, a, b) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x), half = list => {
+    const out = [];
+    for (const p of list) { while (out.length >= 2 && cross(out[out.length - 2], out[out.length - 1], p) <= 0) out.pop(); out.push(p); }
+    out.pop(); return out;
+  };
+  return [...half(pts), ...half(pts.reverse())];
+}
