@@ -2,6 +2,14 @@
 
 # ☀️ Sunlight & Wind 3D
 
+<p align="center">
+![Node.js](https://img.shields.io/badge/Node.js-22%2B-339933?logo=nodedotjs&logoColor=white)
+![JavaScript](https://img.shields.io/badge/JavaScript-ES_Modules-F7DF1E?logo=javascript&logoColor=white)
+![WebGL](https://img.shields.io/badge/3D-WebGL-990000?logo=webgl&logoColor=white)
+![MapLibre](https://img.shields.io/badge/MapLibre-GL_JS-396CB2?logo=maplibre&logoColor=white)
+![GeoJSON](https://img.shields.io/badge/GeoJSON-buildings-5B8C5A?logo=json&logoColor=white)
+</p>
+
 > **주소를 검색해 주변 건물을 3D로 살펴보고, 내 방의 창문 방향과 건물 차폐를 바탕으로 직사광 가능 시간을 탐색하는 웹 시제품**
 
 **프로젝트 단계:** 기술 검증 / 프로토타입 · **시작:** 2026-12-14 · **용도:** 개인 개발·포트폴리오
