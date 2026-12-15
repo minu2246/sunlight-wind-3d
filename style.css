@@ -11,3 +11,4 @@ body{padding-bottom:92px}.timebar{position:fixed;left:50%;bottom:12px;transform:
 .intervals.solstice h3{display:flex;align-items:center;gap:8px}.solstice-badge{border-radius:20px;padding:2px 11px;font-size:12px;background:#e3e7e6;color:#4b5b60}.solstice-badge.ok{background:#e1f2e6;color:#2c6746}.solstice-badge.fail{background:#fbe3dc;color:#a8401f}.solstice-badge.unknown{background:#f6ecd0;color:#7a5410}.intervals.solstice p{font-size:14px}
 .gust-note{font-size:13px;color:#8a3a1f;background:#fdf1ec;border-radius:10px;padding:10px 12px;margin:10px 0 0}.gust-note:empty{display:none}
 .scene-buttons{display:flex;gap:8px}.scene-buttons button{margin:0}.vworld3d{border:0;display:block}#vworldToggle[aria-pressed=true]{background:#173d46;color:#fff;border-color:#173d46}
+.share-row{display:flex;gap:8px;flex-wrap:wrap}.share-row button{margin:0}
