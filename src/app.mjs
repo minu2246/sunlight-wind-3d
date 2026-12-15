@@ -28,11 +28,20 @@ async function json(url) {
   return data;
 }
 const HEIGHT_NOTES = { levels: ' (층수 추정)', nearby: ' (주변 건물로 추정)', small: ' (소형 부속 건물 추정 3m)' };
-const heightNote = b => b.height === null ? '높이 미상' : `${b.height.toFixed(1)}m${b.estimated ? HEIGHT_NOTES[b.heightSource] ?? ' (추정)' : ''}`;
+const heightNote = b => b.height === null ? '높이 미상' : `${b.height.toFixed(1)}m${b.userEdited ? ' (직접 수정)' : b.estimated ? HEIGHT_NOTES[b.heightSource] ?? ' (추정)' : ''}`;
+// 사용자가 고친 건물 높이(건물 id → m). 대장에 층수가 잘못 적힌 주변 건물 등을 바로잡는다. 이 브라우저에 저장.
+let heightEdits = {}; try { heightEdits = JSON.parse(localStorage.getItem('sunlight-heights') || '{}') || {}; } catch {}
+let editMode = false, editId = null;
+// 저장 키: 원본 자료 id + 부분 번호(건물 id 가운데의 목록 순번은 검색마다 바뀌므로 뺀다).
+const editKey = b => `${b.sourceId ?? b.id}:${String(b.id).split(":").at(-1)}`;
+const editTarget = () => editMode ? editId : homeId; // 고치기 모드에서 아직 안 골랐으면 null
+function applyHeightEdits(list) {
+  return list.map(b => { const h = Number(heightEdits[editKey(b)]); return h >= 1 && h <= 300 ? { ...b, original: b.original ?? { height: b.height, estimated: b.estimated, heightSource: b.heightSource }, height: h, estimated: false, userEdited: true } : b; });
+}
 function selectBuildings(result, label, pnu) {
   const parsed = normalizeBuildings(result.geojson, site, { radius: 400 });
   if (!parsed.buildings.length) throw new Error('이 위치 근처에 표시 가능한 건물이 없습니다. 다른 장소를 선택하세요.');
-  importedBuildings = estimateMissingHeights(parsed.buildings);
+  importedBuildings = applyHeightEdits(estimateMissingHeights(parsed.buildings)); editId = null;
   terrain = result.terrain || null; syncVworld();
   const selector = $('homeBuilding'); selector.replaceChildren();
   for (const building of importedBuildings) selector.add(new Option(`${building.name} · ${heightNote(building)}`, building.id));
@@ -132,7 +141,7 @@ $('buildingFile').addEventListener('change', async event => {
     if (!result.buildings.length) throw new Error('파일 중심에서 500m 안에 읽을 수 있는 건물 도형이 없습니다. WGS84 좌표를 확인하세요.');
     site.latitude = center.latitude; site.longitude = center.longitude; terrain = null; loadWind(center.latitude, center.longitude);
     if (result.buildings.length > 250) throw new Error('현재 검증 화면은 건물 250개까지만 처리합니다. 범위를 줄인 파일을 선택하세요.');
-    importedBuildings = estimateMissingHeights(result.buildings);
+    importedBuildings = applyHeightEdits(estimateMissingHeights(result.buildings)); editId = null;
     const selector = $('homeBuilding'); selector.replaceChildren();
     for (const building of importedBuildings) selector.add(new Option(`${building.name} · ${heightNote(building)}`, building.id));
     selector.disabled = false;
@@ -177,18 +186,39 @@ $('map').addEventListener('click', event => {
   const { unit, width, height, center } = mapTransform;
   placeWindowAt({ x: center.x + (event.offsetX - width / 2) / unit, y: center.y - (event.offsetY - height / 2) / unit });
 });
+function pickEditBuilding(id) {
+  editId = id; const b = importedBuildings.find(building => building.id === id);
+  $('dataStatus').textContent = `높이 고칠 건물: ${b.name} · 지금 ${heightNote(b)}. 높이를 입력하고 "높이 반영"을 누르세요.`;
+  render(); $('buildingHeight').focus();
+}
+$('editHeights').addEventListener('click', () => {
+  editMode = !editMode; editId = null;
+  $('editHeights').setAttribute('aria-pressed', editMode); $('editHeights').textContent = editMode ? '높이 고치기 끝내기' : '주변 건물 높이 고치기';
+  $('dataStatus').textContent = editMode ? '지도(02)에서 높이를 고칠 건물을 누르세요. 내 건물과 창문은 바뀌지 않습니다.' : '높이 고치기를 끝냈습니다.';
+  render();
+});
 $('heightForm').addEventListener('submit', event => {
   event.preventDefault();
-  const selected = importedBuildings?.find(building => building.id === homeId);
+  const id = editTarget(), selected = importedBuildings?.find(building => building.id === id);
   if (!selected) return;
+  if ($('buildingHeight').value === '') { // 비우고 반영 = 원래 높이로
+    delete heightEdits[editKey(selected)]; localStorage.setItem('sunlight-heights', JSON.stringify(heightEdits));
+    const back = selected.original ? { ...selected, ...selected.original, userEdited: false } : selected;
+    importedBuildings = importedBuildings.map(building => building.id === id ? back : building);
+    const option = [...$('homeBuilding').options].find(item => item.value === id);
+    if (option) option.textContent = `${back.name} · ${heightNote(back)}`;
+    $('dataStatus').textContent = `${back.name} 높이를 원래 값(${heightNote(back)})으로 되돌렸습니다.`;
+    render(); return;
+  }
   const height = Number($('buildingHeight').value);
   if (!Number.isFinite(height) || height < 1 || height > 300) {
     $('dataStatus').textContent = '건물 높이를 1~300m 사이로 입력하세요.';
     return;
   }
   importedBuildings = importedBuildings.map(building =>
-    building.id === homeId ? { ...building, height, estimated: false, userEdited: true } : building);
-  const option = [...$('homeBuilding').options].find(item => item.value === homeId);
+    building.id === id ? { ...building, original: building.original ?? { height: building.height, estimated: building.estimated, heightSource: building.heightSource }, height, estimated: false, userEdited: true } : building);
+  heightEdits[editKey(selected)] = height; localStorage.setItem('sunlight-heights', JSON.stringify(heightEdits));
+  const option = [...$('homeBuilding').options].find(item => item.value === id);
   if (option) option.textContent = `${selected.name} · ${height.toFixed(1)}m (직접 수정)`;
   $('dataStatus').textContent = `${selected.name} 높이를 ${height.toFixed(1)}m로 반영했습니다. 지도·창밖 화면·일조 판정이 갱신됩니다.`;
   render();
@@ -239,7 +269,8 @@ function endScenePointer(event) {
   if (!pointer) return;
   if (scenePointers.size === 1 && !pointer.moved && importedBuildings) {
     const hit = [...sceneHitAreas].reverse().find(area => pointInPolygon({ x: event.offsetX, y: event.offsetY }, area.vertices));
-    if (hit) { homeId = hit.id; provisionalId = null; roomAnchor = null; $('homeBuilding').value = homeId; render(); }
+    if (hit && editMode) pickEditBuilding(hit.id);
+    else if (hit) { homeId = hit.id; provisionalId = null; roomAnchor = null; $('homeBuilding').value = homeId; render(); }
   }
   scenePointers.delete(event.pointerId);
   lastPointerDistance = 0;
@@ -1064,7 +1095,9 @@ function drawWind(windows, list, floor) {
 function render(){
   room.rotation=Number(settings.rotation);
   room.center = roomAnchor ?? (importedBuildings ? buildingCenter(importedBuildings.find(building => building.id === homeId)) : { x: 0, y: 0 });
-  const selectedBuilding = importedBuildings?.find(building => building.id === homeId);
+  const selectedBuilding = importedBuildings?.find(building => building.id === editTarget());
+  $('editHeights').disabled = !importedBuildings;
+  $('heightTarget').textContent = editMode ? (editId ? `고칠 건물 높이 (m) · ${selectedBuilding?.name ?? ''}` : '고칠 건물을 지도에서 누르세요') : '선택한 건물 높이 (m)';
   $('buildingHeight').disabled = !selectedBuilding;
   $('saveHeight').disabled = !selectedBuilding;
   $('buildingHeight').value = selectedBuilding?.height ?? '';
@@ -1122,6 +1155,7 @@ async function initializeRealMap() {
     realMap = await createRealMap({
       container: element,
       onSelect(id, lngLat, ray) {
+        if (editMode) { if (importedBuildings?.some(building => building.id === id)) pickEditBuilding(id); return; }
         if (id === homeId && lngLat) { placeWindowAt(toLocal(lngLat, site), ray); return; }
         if (importedBuildings?.some(building => building.id === id)) {
           homeId = id; provisionalId = null; roomAnchor = null; $('homeBuilding').value = id;

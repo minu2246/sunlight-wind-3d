@@ -12,8 +12,9 @@
         <form id="placeForm" class="search-row"><label class="sr-only" for="placeQuery">주소 또는 장소</label><input id="placeQuery" type="search" placeholder="예: 서울시청" value="서울시청" maxlength="120" required /><button type="submit">주변 건물 보기</button></form>
         <label>검색 결과<select id="placeResults" disabled><option value="">검색 후 장소를 선택하세요</option></select></label>
         <label>내 건물 선택<select id="homeBuilding" disabled><option value="">건물을 먼저 불러오세요</option></select></label>
-        <form id="heightForm" class="search-row"><label for="buildingHeight">선택한 건물 높이 (m)<input id="buildingHeight" type="number" min="1" max="300" step="0.1" placeholder="높이 미상" disabled /></label><button id="saveHeight" type="submit" disabled>높이 반영</button></form>
-        <p class="hint">높이는 선택한 건물에만 적용됩니다. 수정값은 이 화면을 새로고침하면 사라집니다.</p>
+        <form id="heightForm" class="search-row"><label for="buildingHeight"><span id="heightTarget">선택한 건물 높이 (m)</span><input id="buildingHeight" type="number" min="1" max="300" step="0.1" placeholder="높이 미상" disabled /></label><button id="saveHeight" type="submit" disabled>높이 반영</button></form>
+        <button id="editHeights" type="button" aria-pressed="false" disabled>주변 건물 높이 고치기</button>
+        <p class="hint">"주변 건물 높이 고치기"를 켜면 지도에서 누른 건물의 높이를 고칩니다(내 건물은 그대로). 칸을 비우고 반영하면 원래 높이로 돌아갑니다. 고친 높이는 이 브라우저에 저장됩니다.</p>
         <p id="dataStatus" class="hint" role="status">현재는 예시 건물 3개를 표시합니다. 장소를 검색하면 주변 실제 건물 윤곽선으로 바뀝니다.</p>
         <details><summary>개발용 GeoJSON 직접 불러오기</summary><label>WGS84 건물 GeoJSON<input id="buildingFile" type="file" accept=".geojson,.json,application/geo+json,application/json" /></label></details>
       </div>
