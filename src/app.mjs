@@ -477,15 +477,26 @@ function drawRoom3d() {
     path(s.pts); ctx.strokeStyle = '#c8bca8'; ctx.lineWidth = 1; ctx.stroke();
     ctx.save(); holed(s); ctx.clip('evenodd'); ctx.beginPath();
     for (const st of strips) { if (st.win.wall === s.wall) continue; const hit = projectAlong(quad(st.win, st.a, st.b), light, s.axis, s.value); if (hit) path(hit, false); }
-    ctx.fillStyle = 'rgba(255,190,70,.7)'; ctx.fill(); ctx.restore();
+    // 밝기는 빛이 그 면에 닿는 각도의 코사인(람베르트)에 비례: 바닥은 해가 높을수록, 벽은 정면으로 받을수록 밝다.
+    const normal = s.axis === 'z' ? { x: 0, y: 0, z: 1 } : { x: -s.n.x, y: -s.n.y, z: 0 }, cosI = Math.max(0, -dot3(light, normal));
+    ctx.fillStyle = `rgba(255,196,80,${(.3 + .6 * cosI).toFixed(2)})`; ctx.fill(); ctx.restore();
   }
-  // 빛줄기: 창문 조각의 윗변·아랫변에서 처음 닿는 바닥/벽까지 옅게 칠한다.
-  ctx.beginPath();
-  for (const st of strips) for (const z of [st.win.sill, st.win.sill + st.win.height]) {
-    const a = { ...st.a, z }, b = { ...st.b, z };
-    path([a, b, exitPoint(b, light, W, D), exitPoint(a, light, W, D)], false);
+  // 빛줄기: 햇빛은 평행광이라 창문 모양 그대로 비스듬한 기둥(평행육면체)으로 들어온다. 안 가린 창문 조각을 이어 덩어리로 만들고
+  // 기둥의 네 옆면을 그린다. 옆면 끝은 여러 점의 첫 닿는 곳(바닥/벽)을 이어서, 바닥에서 벽으로 꺾이는 모서리도 맞게 자른다.
+  const runs = [];
+  for (const st of strips) { const last = runs[runs.length - 1]; if (last && last.index === st.index && Math.hypot(last.b.x - st.a.x, last.b.y - st.a.y) < 1e-6) last.b = st.b; else runs.push({ index: st.index, win: st.win, a: st.a, b: st.b }); }
+  const SAMPLES = 10;
+  for (const run of runs) {
+    const corners = quad(run.win, run.a, run.b), mid = corners.reduce((m, p) => ({ x: m.x + p.x / 4, y: m.y + p.y / 4, z: m.z + p.z / 4 }), { x: 0, y: 0, z: 0 });
+    const far = exitPoint(mid, light, W, D), [p0] = screen([mid]), [p1] = screen([far]);
+    const glow = p0 && p1 ? ctx.createLinearGradient(p0.x, p0.y, p1.x, p1.y) : null;
+    if (glow) { glow.addColorStop(0, 'rgba(255,226,150,.34)'); glow.addColorStop(1, 'rgba(255,214,120,.08)'); }
+    corners.forEach((p, i) => {
+      const q = corners[(i + 1) % 4], edge = [];
+      for (let k = SAMPLES; k >= 0; k--) { const t = k / SAMPLES; edge.push(exitPoint({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t, z: p.z + (q.z - p.z) * t }, light, W, D)); }
+      path([p, q, ...edge]); ctx.fillStyle = glow || 'rgba(255,214,120,.2)'; ctx.fill();
+    });
   }
-  ctx.fillStyle = 'rgba(255,214,120,.28)'; ctx.fill();
   windows.forEach((win, i) => {
     const s = surfaces.find(s => s.wall === win.wall); if (near(s)) return;
     const [a, b] = winEnds(win); path(quad(win, a, b)); ctx.strokeStyle = i === settings.selectedWindow ? '#e4783d' : '#173d46'; ctx.lineWidth = 3; ctx.stroke();
@@ -719,7 +730,13 @@ function drawRoom(list, sun, floor) {
   ctx.strokeStyle = '#b95f25'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(c.x - n.x * 12, c.y + n.y * 12); ctx.lineTo(c.x + n.x * 12, c.y - n.y * 12); ctx.stroke();
   ctx.fillStyle = '#b95f25'; ctx.fillText('N', c.x + n.x * 20, c.y - n.y * 20 + 4);
   const sel = windows[settings.selectedWindow];
-  $('roomText').textContent = `창문 ${windows.length}개 · 선택: ${labelBearing(windowBearing(room, sel.wall))} 벽 폭 ${sel.width}m · 지금 햇빛이 드는 창문 ${sun.altitude > 0 ? litWindows : 0}개`;
+  // 빛이 창 벽에서 바닥을 따라 가장 깊이 닿는 거리(창 윗변으로 들어온 빛이 가장 멀리 간다). 맞은편 벽에 닿으면 방 깊이까지.
+  const inward = { south: p => p.y + room.depth / 2, north: p => room.depth / 2 - p.y, east: p => room.width / 2 - p.x, west: p => p.x + room.width / 2 };
+  const reach = strips.length && sun.altitude > 0 ? Math.max(...strips.map(({ win, a, b }) => {
+    const depth = win.wall === 'north' || win.wall === 'south' ? room.depth : room.width;
+    return Math.min(depth, Math.max(...floorPatch(a, b, win.sill, win.sill + win.height, sun.azimuth - room.rotation, sun.altitude).map(inward[win.wall])));
+  })) : 0;
+  $('roomText').textContent = `창문 ${windows.length}개 · 선택: ${labelBearing(windowBearing(room, sel.wall))} 벽 폭 ${sel.width}m · 지금 햇빛이 드는 창문 ${sun.altitude > 0 ? litWindows : 0}개${reach ? ` · 햇빛이 창에서 바닥으로 최대 ${reach.toFixed(1)}m 안쪽까지 들어옴` : ''}`;
   $('deleteWindow').disabled = windows.length < 2;
 }
 function roomHit(event) {
