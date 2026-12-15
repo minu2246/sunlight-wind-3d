@@ -122,7 +122,7 @@ async function vworldBuildings(latitude, longitude, key, options) {
   // 지하에만 있는 시설(지상층 0·높이 0이면서 지하층이 있거나 이름에 '지하': 지하쇼핑센터·지하상가·지하주차장 등)은 지상 건물이 아니므로 뺀다.
   // 빼지 않으면 도로·광장 밑 윤곽이 주변 높이로 추정돼 이웃 건물을 잇는 거대한 덩어리로 보이고, 주소 지점을 덮어 내 건물로 잘못 잡힌다.
   const underground = p => !(Number(p.grnd_flr) > 0) && !(Number(p.height) > 0) && (Number(p.ugrnd_flr) > 0 || /지하/.test(`${p.bld_nm || ''}${p.dong_nm || ''}`)); // 지하층만 있는 이름 없는 시설(지하주차장 등)도
-  const features = info.features.filter(feature => !underground(feature.properties || {})).map(feature => {
+  const features = dedupeOverlaps(info.features.filter(feature => !underground(feature.properties || {}))).map(feature => {
     const p = feature.properties || {};
     const center = ringCenter(feature.geometry);
     const match = spbd.find(s => polygonsOf(s.geometry).some(ringCoords => inside(center, ringCoords)))?.properties || {};
@@ -216,6 +216,34 @@ async function withTerrain(result, latitude, longitude, options) {
   }
 }
 
+// 건물통합정보에는 같은 건물이 두 번(동일 윤곽, 옛 이름·새 이름 대장) 들어 있거나, 층수·높이가 비어 있는 기록(부속·지하철 구조물 등)이
+// 실제 건물 안에 겹쳐 있다. 그대로 그리면 윤곽이 겹치고 3D 벽이 서로 파고든다. 작은 쪽 면적의 일부가 큰 쪽 안에 드는 비율(격자 표본)로:
+//  - 30% 이상 겹치고 작은 쪽이 지상층·높이가 모두 비어 있으면 작은 쪽을 뺀다.
+//  - 50% 이상 겹치면 같은 건물의 중복으로 보고 정보가 적은 쪽(높이 > 층수 > 이름 순)을 뺀다. 단 작은 쪽이 3개 층 이상 높으면 포디엄 위 탑동이므로 둘 다 둔다.
+// ponytail: 표본 12×12와 첫 고리만 본다. 아주 가늘거나 구멍 있는 윤곽은 비율이 조금 틀릴 수 있다.
+export function dedupeOverlaps(features) {
+  const items = features.map(feature => {
+    const ring = polygonsOf(feature.geometry)[0] || [], p = feature.properties || {};
+    const xs = ring.map(q => q[0]), ys = ring.map(q => q[1]);
+    const box = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+    const samples = [];
+    for (let i = 0; i < 12; i++) for (let k = 0; k < 12; k++) {
+      const q = [box[0] + (box[2] - box[0]) * (i + .5) / 12, box[1] + (box[3] - box[1]) * (k + .5) / 12];
+      if (inside(q, ring)) samples.push(q);
+    }
+    const floors = Number(p.grnd_flr) > 0 ? Number(p.grnd_flr) : 0, height = Number(p.height) > 0 ? Number(p.height) : 0;
+    const area = Math.abs(ring.reduce((sum, q, i) => { const r = ring[(i + 1) % ring.length]; return sum + q[0] * r[1] - r[0] * q[1]; }, 0)) / 2;
+    return { feature, ring, box, samples, area, floors, empty: !floors && !height, score: (height ? 4 : 0) + (floors ? 2 : 0) + (p.bld_nm ? 1 : 0), drop: false };
+  });
+  for (const a of items) for (const b of items) {
+    if (a === b || a.drop || b.drop || a.area > b.area || (a.area === b.area && items.indexOf(a) < items.indexOf(b))) continue; // a = 면적이 작은 쪽
+    if (a.box[2] < b.box[0] || b.box[2] < a.box[0] || a.box[3] < b.box[1] || b.box[3] < a.box[1] || !a.samples.length) continue;
+    const share = a.samples.filter(q => inside(q, b.ring)).length / a.samples.length;
+    if (share >= .3 && a.empty) a.drop = true;
+    else if (share >= .5 && !(a.floors >= b.floors + 3)) (a.score > b.score ? b : a).drop = true;
+  }
+  return items.filter(item => !item.drop).map(item => item.feature);
+}
 function ringCenter(geometry) {
   const outer = geometry?.type === 'Polygon' ? geometry.coordinates[0] : geometry?.coordinates?.[0]?.[0] || [];
   return outer.reduce((a, v) => [a[0] + v[0] / outer.length, a[1] + v[1] / outer.length], [0, 0]);

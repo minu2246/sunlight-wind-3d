@@ -83,3 +83,20 @@ test('Terrarium 고도 타일을 직접 판독한다(PNG 해독·쌍선형 보�
   const [h] = await elevationAt([[0, 0]], 0, { fetcher });
   assert.ok(Math.abs(h - 163.75) < .3, String(h));
 });
+
+test('건물통합정보의 겹치는 중복 윤곽을 정리한다', async () => {
+  const { dedupeOverlaps } = await import('../src/place-data.mjs');
+  const sq = (x, y, w, p) => ({ type: 'Feature', properties: p, geometry: { type: 'MultiPolygon', coordinates: [[[[x, y], [x + w, y], [x + w, y + w], [x, y + w], [x, y]]]] } });
+  const kept = dedupeOverlaps([
+    sq(0, 0, 10, { bld_nm: '연호빌딩', grnd_flr: '13', height: '49.35' }),
+    sq(0, 0, 10, { bld_nm: '연호빌딩', grnd_flr: '13', height: '49.35' }), // 똑같은 중복
+    sq(20, 0, 10, { bld_nm: '광화문G스퀘어', grnd_flr: '16', height: '56.8' }),
+    sq(20.5, .5, 9, { bld_nm: '뉴국제호텔', grnd_flr: '16', height: '0' }), // 옛 이름 대장(높이 없음)
+    sq(40, 0, 10, { bld_nm: '청사', grnd_flr: '13', height: '0' }),
+    sq(41, 1, 5, { bld_nm: '', grnd_flr: '0', height: '0' }), // 빈 기록
+    sq(60, 0, 20, { bld_nm: '포디엄', grnd_flr: '4', height: '18' }),
+    sq(65, 5, 6, { bld_nm: '탑동', grnd_flr: '30', height: '120' }), // 포디엄 위 탑: 유지
+    sq(100, 0, 5, { bld_nm: '', grnd_flr: '0', height: '0' }) // 겹치지 않는 빈 기록: 유지
+  ]).map(f => f.properties.bld_nm || '-');
+  assert.deepEqual(kept, ['연호빌딩', '광화문G스퀘어', '청사', '포디엄', '탑동', '-']);
+});

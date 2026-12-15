@@ -29,7 +29,8 @@ test('반대쪽 창이 없으면 같은 창으로 들어왔다 위쪽으로 나�
   assert.ok(Math.max(...path.map(p => p.y)) > -2.5 + 1); // 방 안쪽 1m 넘게 들어감
   assert.ok(path.every(inside));
   const lens = lengths(path);
-  assert.deepEqual(pointAt(path, lens, lens.at(-1)), path.at(-1));
+  const end = pointAt(path, lens, lens.at(-1)), last = path.at(-1);
+  assert.ok(['x', 'y', 'z'].every(k => Math.abs(end[k] - last[k]) < 1e-9)); // 보간 끝점 = 마지막 점(부동소수점 오차 허용)
 });
 
 test('바람길은 바깥에서 창으로 들어와 방을 지나 바깥으로 나가고, 매번 같다', async () => {
