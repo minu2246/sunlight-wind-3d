@@ -93,7 +93,7 @@ function initWindows() {
   selectWindow(Math.min(Number(settings.selectedWindow) || 0, settings.windows.length - 1));
 }
 initWindows();
-const fieldIds = ['wall', 'rotation', 'floor', 'height', 'minute', 'date', 'winWidth', 'winHeight', 'winSill'];
+const fieldIds = ['wall', 'rotation', 'floor', 'minute', 'date', 'winWidth', 'winHeight', 'winSill'];
 for (const id of fieldIds) {
   $(id).value = settings[id];
   $(id).addEventListener('input', () => { settings[id] = $(id).value; if (['wall', 'winWidth', 'winHeight', 'winSill'].includes(id)) storeSelected(); if (id === 'rotation') roomAnchor = null; render(); });
@@ -236,12 +236,32 @@ function buildingCenter(building) {
   return building.footprint.reduce((point, vertex) => ({ x: point.x + vertex.x / count, y: point.y + vertex.y / count }), { x: 0, y: 0 });
 }
 
+// 낮밤: 태양고도 +6°(낮) ~ −6°(시민박명 끝, 밤) 사이를 0~1로 잇는다. 1 = 낮, 0 = 밤.
+export const daylight = sun => Math.max(0, Math.min(1, (sun.altitude + 6) / 12));
+const mixHex = (a, b, t) => '#' + [1, 3, 5].map(i => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - t) + parseInt(b.slice(i, i + 2), 16) * t).toString(16).padStart(2, '0')).join('');
+// 하루 5분 간격 태양고도로 일출·일몰(고도 −0.833°)과 시간 막대의 낮밤 띠를 만든다. 날짜·위치가 같으면 다시 계산하지 않는다.
+let sunDayKey = '';
+function drawSunDay() {
+  const key = `${settings.date}:${site.latitude.toFixed(3)}:${site.longitude.toFixed(3)}`;
+  if (key === sunDayKey) return; sunDayKey = key;
+  const start = new Date(`${settings.date}T00:00:00+09:00`).getTime(), alt = m => solarPosition(new Date(start + m * 60000), site.latitude, site.longitude).altitude;
+  let rise = null, set = null; const stops = [];
+  for (let m = 0; m <= 1440; m += 5) {
+    const a = alt(m), b = alt(m + 5);
+    if (a < -.833 && b >= -.833) rise = m + 5 * (-.833 - a) / (b - a);
+    if (a >= -.833 && b < -.833) set = m + 5 * (a + .833) / (a - b);
+    if (m % 20 === 0) { const d = Math.max(0, Math.min(1, (a + 6) / 12)); stops.push(`${d >= 1 ? '#f3d48a' : d <= 0 ? '#22324a' : mixHex('#6d5a8e', '#f3d48a', d)} ${(m / 1440 * 100).toFixed(1)}%`); }
+  }
+  $('dayStrip').style.background = `linear-gradient(90deg, ${stops.join(', ')})`;
+  $('sunTimes').textContent = rise === null ? '해가 지지 않거나 뜨지 않음' : `일출 ${formatMinute(Math.round(rise))} · 일몰 ${formatMinute(Math.round(set))}`;
+}
+
 function buildings() {
   if (importedBuildings) return importedBuildings.filter(building => building.id !== homeId).map(building => ({
     ...building, color: building.height === null ? '#b0a899' : building.estimated ? '#8b9da0' : '#517a82'
   }));
   return [
-    { id: 'front', name: '남쪽 앞 건물', height: Number(settings.height), footprint: rectangle(0, -18, 11, 8), color: '#517a82' },
+    { id: 'front', name: '남쪽 앞 건물', height: 16, footprint: rectangle(0, -18, 11, 8), color: '#517a82' },
     { id: 'east', name: '동쪽 건물', height: 22, footprint: rectangle(22, 1, 9, 12), color: '#8b9da0' },
     { id: 'west', name: '서쪽 건물', height: 11, footprint: rectangle(-24, -5, 9, 12), color: '#a9b8aa' }
   ].filter(b => b.height > 0);
@@ -366,12 +386,15 @@ function drawRoom3d() {
   const az = rad(sun.azimuth - room.rotation), el = rad(sun.altitude);
   const light = { x: -Math.sin(az) * Math.cos(el), y: -Math.cos(az) * Math.cos(el), z: -Math.sin(el) };
   const sunDot = () => { if (sun.altitude <= 0) return; const [s] = screen([{ x: eye.x - light.x * 500, y: eye.y - light.y * 500, z: eye.z - light.z * 500 }]); if (s) { ctx.fillStyle = '#f1b544'; ctx.beginPath(); ctx.arc(s.x, s.y, inside ? 16 : 9, 0, Math.PI * 2); ctx.fill(); } };
-  const sky = ctx.createLinearGradient(0, 0, 0, height); sky.addColorStop(0, '#aed2df'); sky.addColorStop(1, '#eef3ec'); ctx.fillStyle = sky; ctx.fillRect(0, 0, width, height);
+  // 밤(dl → 0)이면 하늘·땅·외벽을 어둡게 하고 창 일부에 불을 켠다. 실내는 조명을 켠 것으로 보고 조금만 어둡게.
+  const dl = daylight(sun);
+  const sky = ctx.createLinearGradient(0, 0, 0, height); sky.addColorStop(0, mixHex('#0b1526', '#aed2df', dl)); sky.addColorStop(1, mixHex(dl > 0 && dl < 1 ? '#c98a6b' : '#22324a', '#eef3ec', dl)); ctx.fillStyle = sky; ctx.fillRect(0, 0, width, height);
+  if (dl < .5) { ctx.fillStyle = `rgba(255,255,255,${(.5 - dl) * 1.4})`; for (let i = 0; i < 60; i++) { const x = (i * 197.3) % width, y = (i * 83.7) % (height * .55); ctx.fillRect(x, y, 1.3, 1.3); } } // 별
   if (inside) {
     // 창밖: 땅과 주변 건물(실제 좌표를 방 기준으로 변환, 땅은 내 층 바닥보다 (층-1)×2.8m 아래). 먼 건물부터 그린다.
     const base = (floor - 1) * H;
     sunDot();
-    path([{ x: -3000, y: -3000, z: -base }, { x: 3000, y: -3000, z: -base }, { x: 3000, y: 3000, z: -base }, { x: -3000, y: 3000, z: -base }]); ctx.fillStyle = '#9db0a4'; ctx.fill();
+    path([{ x: -3000, y: -3000, z: -base }, { x: 3000, y: -3000, z: -base }, { x: 3000, y: 3000, z: -base }, { x: -3000, y: 3000, z: -base }]); ctx.fillStyle = mixHex('#1f2a28', '#9db0a4', dl); ctx.fill();
     const local = p => rotate({ x: p.x - room.center.x, y: p.y - room.center.y }, -room.rotation);
     const blocks = list.map(b => ({ b, pts: b.footprint.map(local) })).map(o => ({ ...o, d: o.pts.reduce((s, p) => s + Math.hypot(p.x - eye.x, p.y - eye.y), 0) / o.pts.length })).sort((a, b) => b.d - a.d);
     // 외벽: 건물별 고정 색 + 해 쪽 면은 밝게, 반대쪽은 어둡게. 400m 이내는 층 띠, 250m 이내는 층마다 창(80m 이내는 창틀까지)을 그린다.
@@ -389,7 +412,7 @@ function drawRoom3d() {
         const n = area > 0 ? { x: (q.y - p.y) / len, y: -(q.x - p.x) / len } : { x: -(q.y - p.y) / len, y: (q.x - p.x) / len };
         const mid = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
         if (n.x * (mid.x - eye.x) + n.y * (mid.y - eye.y) >= 0) return; // 뒷면
-        const k = sunSide ? .68 + .32 * Math.max(0, n.x * sunSide.x + n.y * sunSide.y) : .62;
+        const k = (sunSide ? .68 + .32 * Math.max(0, n.x * sunSide.x + n.y * sunSide.y) : .62) * (.3 + .7 * dl);
         path([{ ...p, z: low }, { ...q, z: low }, { ...q, z: top }, { ...p, z: top }]);
         ctx.fillStyle = tint(facade, k); ctx.fill(); ctx.strokeStyle = tint(facade, k * .8); ctx.stroke();
         const dist = Math.hypot(mid.x - eye.x, mid.y - eye.y);
@@ -408,14 +431,15 @@ function drawRoom3d() {
           const t0 = ((c + .5) * len / cols - half) / len, t1 = ((c + .5) * len / cols + half) / len, z0 = fl * 2.8 + .8 + foot, z1 = z0 + 1.4;
           tones[((seed + fl * 7 + c * 13 + i * 5) >>> 0) % 7 < 4 ? 0 : (seed + fl * 3 + c) % 5 ? 1 : 2].push([{ ...at(t0), z: z0 }, { ...at(t1), z: z0 }, { ...at(t1), z: z1 }, { ...at(t0), z: z1 }]);
         }
-        ['#7f9db0', '#3f5463', '#c9c1ad'].forEach((glass, j) => {
+        // 밤: 하늘 반사 창은 어둡게, 커튼 창(약 1/7)은 불 켠 창(따뜻한 노랑)으로
+        [mixHex('#16202b', '#7f9db0', dl), '#3f5463', mixHex('#f4c96b', '#c9c1ad', dl)].forEach((glass, j) => {
           if (!tones[j].length) return;
           ctx.beginPath(); for (const w of tones[j]) path(w, false);
-          ctx.fillStyle = tint(glass, .75 + k * .35); ctx.fill();
+          ctx.fillStyle = j === 2 && dl < .5 ? glass : tint(glass, .75 + k * .35); ctx.fill();
           if (dist < 80) { ctx.strokeStyle = tint(facade, k * .7); ctx.stroke(); } // 가까우면 창틀
         });
       });
-      path(pts.map(p => ({ ...p, z: top }))); ctx.fillStyle = '#a9aba5'; ctx.fill(); ctx.strokeStyle = '#8f918b'; ctx.stroke();
+      path(pts.map(p => ({ ...p, z: top }))); ctx.fillStyle = mixHex('#2a2d30', '#a9aba5', dl); ctx.fill(); ctx.strokeStyle = '#8f918b'; ctx.stroke();
     }
   }
   const surfaces = [
@@ -431,7 +455,7 @@ function drawRoom3d() {
   // 벽은 창문 자리를 구멍(evenodd)으로 비워 창밖이 보이게 한다.
   const holed = s => { path(s.pts); for (const win of windows) if (win.wall === s.wall) { const [a, b] = winEnds(win); path(quad(win, a, b), false); } };
   for (const s of surfaces.filter(s => !near(s))) {
-    holed(s); ctx.fillStyle = s.fill ?? '#efe9de'; ctx.fill('evenodd');
+    holed(s); ctx.fillStyle = mixHex('#8a7a66', s.fill ?? '#efe9de', .55 + .45 * dl); ctx.fill('evenodd');
     path(s.pts); ctx.strokeStyle = '#c8bca8'; ctx.lineWidth = 1; ctx.stroke();
     ctx.save(); holed(s); ctx.clip('evenodd'); ctx.beginPath();
     for (const st of strips) { if (st.win.wall === s.wall) continue; const hit = projectAlong(quad(st.win, st.a, st.b), light, s.axis, s.value); if (hit) path(hit, false); }
@@ -792,12 +816,14 @@ function render(){
   const floor=Number(settings.floor), wall=settings.wall, bearing=windowBearing(room,wall), position=windowPosition(room,wall,current().offset), list=buildings();
   const minute=Number(settings.minute), instant=new Date(`${settings.date}T00:00:00+09:00`);instant.setTime(instant.getTime()+minute*60000);
   const sun=solarPosition(instant,site.latitude,site.longitude);
+  drawSunDay();
+  { const d = daylight(sun), badge = $('dayBadge'); badge.textContent = d >= 1 ? '낮' : d <= 0 ? '밤' : sun.altitude >= 0 ? '해 질 녘·해 뜰 녘' : '박명(어스름)'; badge.className = `day-badge ${d >= 1 ? '' : d <= 0 ? 'night' : 'twilight'}`; }
   const win=fitWindow(current()), all=settings.windows.map(fitWindow);
   const sunFor=(w,s)=>directSunAt({room,wall:w.wall,offset:w.offset,sun:s,buildings:list,floor,sill:w.sill,windowHeight:w.height,windowWidth:w.width,terrain});
   const judgement=sunFor(win,sun);
   const day=dailyIntervals({date:settings.date,...site,evaluate:s=>{const r=all.map(w=>sunFor(w,s));return r.find(x=>x.possible===true)??r.find(x=>x.possible===null)??r[0];}});
   const intervals=day.intervals;
-  $('rotationText').textContent=`${settings.rotation}°`;$('floorText').textContent=`${floor}층`;$('heightText').textContent=`${settings.height}m`;$('timeText').textContent=formatMinute(minute);
+  $('rotationText').textContent=`${settings.rotation}°`;$('floorText').textContent=`${floor}층`;$('timeText').textContent=formatMinute(minute);
   $('bearing').textContent=labelBearing(bearing);
   $('confirmation').textContent=`이 창문은 ${labelBearing(bearing)}을 향합니다. 지도에서 주황색 화살표 쪽을 확인하세요.`;
   $('status').textContent=judgement.possible === null ? '차폐 미확인' : judgement.possible ? '직사광 가능' : '직사광 차단';$('status').className=`status ${judgement.possible?'yes':''}`;

@@ -33,9 +33,13 @@ export function mapBuildingData(buildings, site, homeId) {
 }
 
 // 외벽 무늬: 32×32(지도 픽셀, 줌 16에서 약 1m/픽셀)에 층 높이 약 3m마다 창 줄과 층 사이 띠. pixelRatio 2로 그린다.
-export function facadePattern(color, low = false) {
+// night = true면 외벽을 어둡게 하고 창 일부(약 40%)에 불을 켠다.
+export function facadePattern(color, low = false, night = false) {
   const scale = 2, size = 32 * scale, canvas = document.createElement('canvas'); canvas.width = canvas.height = size;
-  const ctx = canvas.getContext('2d'); ctx.fillStyle = color; ctx.fillRect(0, 0, size, size);
+  const ctx = canvas.getContext('2d');
+  if (night) color = '#' + [1, 3, 5].map(i => Math.round(parseInt(color.slice(i, i + 2), 16) * .32).toString(16).padStart(2, '0')).join('');
+  ctx.fillStyle = color; ctx.fillRect(0, 0, size, size);
+  let lit = 0;
   const shade = (hex, k) => '#' + [1, 3, 5].map(i => Math.max(0, Math.min(255, Math.round(parseInt(hex.slice(i, i + 2), 16) * k))).toString(16).padStart(2, '0')).join('');
   for (let floor = 0; floor < 32; floor += 3.2) {
     const y = Math.round(floor * scale);
@@ -43,7 +47,7 @@ export function facadePattern(color, low = false) {
     for (let x = low ? 3 : 1; x < 32; x += low ? 10 : 4) {
       const glass = ctx.createLinearGradient(0, y + scale, 0, y + scale * 2.6);
       glass.addColorStop(0, '#5d7487'); glass.addColorStop(1, '#2e3d4b');
-      ctx.fillStyle = glass; ctx.fillRect(x * scale, y + scale, (low ? 3 : 2.4) * scale, scale * 1.7);
+      ctx.fillStyle = night ? ((lit = (lit * 7 + 3) % 10) < 4 ? '#f6cf72' : '#121a24') : glass; ctx.fillRect(x * scale, y + scale, (low ? 3 : 2.4) * scale, scale * 1.7);
     }
   }
   return { image: ctx.getImageData(0, 0, size, size), pixelRatio: scale };
@@ -118,10 +122,11 @@ export async function createRealMap({ container, onSelect, onStatus }) {
       'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0],
       'fill-extrusion-opacity': .86
     } }, label);
-  const addPattern = (name, p) => map.addImage(name, p.image, { pixelRatio: p.pixelRatio });
-  FACADES.forEach((color, i) => { addPattern(`facade-${i}`, facadePattern(color)); addPattern(`facade-${i}-low`, facadePattern(color, true)); });
-  addPattern('facade-home', facadePattern('#e4783d'));
-  addPattern('facade-unknown', facadePattern('#b8b6a7'));
+  // 외벽 무늬는 낮·밤 두 벌을 만들어 두고 밤이 되면 같은 이름의 이미지를 밤 무늬로 바꾼다.
+  const patterns = [...FACADES.flatMap((color, i) => [[`facade-${i}`, color, false], [`facade-${i}-low`, color, true]]), ['facade-home', '#e4783d', false], ['facade-unknown', '#b8b6a7', false]];
+  const setPatterns = night => { for (const [name, color, low] of patterns) { const p = facadePattern(color, low, night); map.hasImage(name) ? map.updateImage(name, p.image) : map.addImage(name, p.image, { pixelRatio: p.pixelRatio }); } };
+  setPatterns(false);
+  let isNight = false;
   // 문자열 id("way/1:0:0" 등)는 GeoJSON feature id로 쓰이지 않으므로 속성 id를 승격한다.
   map.addSource('analysis-buildings', { type: 'geojson', promoteId: 'id', maxzoom: 16, /* 외벽 무늬 1픽셀 ≈ 1m가 되는 줌 */ data: { type: 'FeatureCollection', features: [] } });
   map.addLayer({ id: 'analysis-buildings-3d', source: 'analysis-buildings', type: 'fill-extrusion', minzoom: 13,
@@ -221,6 +226,11 @@ export async function createRealMap({ container, onSelect, onStatus }) {
         lastShadow = shadowKey;
         drawShadows(shadowKey ? shadowData(buildings, site, sun) : { features: [] });
         if (sun) map.setLight({ anchor: 'map', position: [1.5, sun.azimuth, Math.min(89, Math.max(0, 90 - sun.altitude))], intensity: sun.altitude > 0 ? .5 : .15, color: sun.altitude > 0 && sun.altitude < 12 ? '#ffd7a8' : '#ffffff' });
+        // 밤: 지도 전체를 어둡고 푸르게(태양고도 +6°~−6° 사이 점진), 고도 −3° 아래면 불 켠 창 무늬
+        const d = sun ? Math.max(0, Math.min(1, (sun.altitude + 6) / 12)) : 1;
+        map.getCanvas().style.filter = d >= 1 ? '' : `brightness(${(.38 + .62 * d).toFixed(2)}) saturate(${(.55 + .45 * d).toFixed(2)}) hue-rotate(${Math.round((1 - d) * -12)}deg)`;
+        const night = !!sun && sun.altitude < -3;
+        if (night !== isNight) { isNight = night; setPatterns(night); }
       }
       map.getSource('window-direction').setData(buildings && homeId ? windowLine(room, wall, site) : { type: 'FeatureCollection', features: [] });
     },
