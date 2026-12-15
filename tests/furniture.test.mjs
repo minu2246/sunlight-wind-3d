@@ -23,8 +23,8 @@ test('가구 부품: 윗면 하나 이상, 가구 범위 안, 회전 반영', as
   assert.ok(!insideFurniture({ type: 'bed1', x: 0, y: 0, rot: 45 }, { x: 1, y: -1 }));
   // 돌린 책상 상판도 시선을 막는다
   assert.ok(furnitureParts({ type: 'desk', x: 0, y: 0, rot: 45 }).some(p => rayHitsBox({ x: -2, y: 0, z: .735 }, { x: 1, y: 0, z: 0 }, p)));
-  // 책상 다리 사이(상판 아래)로는 시선이 지나고, 상판은 막는다
-  const desk = furnitureParts({ type: 'desk', x: 0, y: 0, rot: 0 });
+  // 식탁 다리 사이(상판 아래)로는 시선이 지나고, 상판은 막는다(책상은 서랍장이 있어 막힘)
+  const desk = furnitureParts({ type: 'table', x: 0, y: 0, rot: 0 });
   assert.equal(desk.some(p => rayHitsBox({ x: -2, y: 0, z: .3 }, { x: 1, y: 0, z: 0 }, p)), false);
   assert.ok(desk.some(p => rayHitsBox({ x: -2, y: 0, z: .735 }, { x: 1, y: 0, z: 0 }, p)));
 });
