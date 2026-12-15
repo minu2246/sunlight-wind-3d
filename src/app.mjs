@@ -374,7 +374,7 @@ function drawRoom3d() {
     path([{ x: -3000, y: -3000, z: -base }, { x: 3000, y: -3000, z: -base }, { x: 3000, y: 3000, z: -base }, { x: -3000, y: 3000, z: -base }]); ctx.fillStyle = '#9db0a4'; ctx.fill();
     const local = p => rotate({ x: p.x - room.center.x, y: p.y - room.center.y }, -room.rotation);
     const blocks = list.map(b => ({ b, pts: b.footprint.map(local) })).map(o => ({ ...o, d: o.pts.reduce((s, p) => s + Math.hypot(p.x - eye.x, p.y - eye.y), 0) / o.pts.length })).sort((a, b) => b.d - a.d);
-    // 외벽: 건물별 고정 색 + 해 쪽 면은 밝게, 반대쪽은 어둡게. 가까운 건물(120m 이내)은 층마다 3m 간격으로 창을 그린다.
+    // 외벽: 건물별 고정 색 + 해 쪽 면은 밝게, 반대쪽은 어둡게. 400m 이내는 층 띠, 250m 이내는 층마다 창(80m 이내는 창틀까지)을 그린다.
     // ponytail: 실제 외관 사진·재질 자료가 아니라 그럴듯한 표현일 뿐이다.
     const tint = (hex, k) => { const n = parseInt(hex.slice(1), 16); return `rgb(${[16, 8, 0].map(s => Math.min(255, Math.round(((n >> s) & 255) * k))).join(',')})`; };
     const sunSide = sun.altitude > 0 ? { x: -light.x / Math.cos(el), y: -light.y / Math.cos(el) } : null;
@@ -392,15 +392,28 @@ function drawRoom3d() {
         const k = sunSide ? .68 + .32 * Math.max(0, n.x * sunSide.x + n.y * sunSide.y) : .62;
         path([{ ...p, z: low }, { ...q, z: low }, { ...q, z: top }, { ...p, z: top }]);
         ctx.fillStyle = tint(facade, k); ctx.fill(); ctx.strokeStyle = tint(facade, k * .8); ctx.stroke();
-        const cols = Math.floor(len / 3);
-        if (!floors || !cols || Math.hypot(mid.x - eye.x, mid.y - eye.y) > 120) return;
+        const dist = Math.hypot(mid.x - eye.x, mid.y - eye.y);
+        if (!floors || dist > 400) return;
+        const at = t => ({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t });
+        // 층 사이 띠(슬래브): 400m 이내 모든 건물
         ctx.beginPath();
+        for (let fl = 1; fl < floors; fl++) { const z = fl * 2.8 + foot; path([{ ...p, z }, { ...q, z }, { ...q, z: z + .25 }, { ...p, z: z + .25 }], false); }
+        ctx.fillStyle = tint(facade, k * .82); ctx.fill();
+        // 창: 250m 이내. 고층은 3m 간격 1.6m 폭, 저층 주택(12m 미만)은 5m 간격 1.2m 폭. 유리는 하늘 반사·어두운 실내·커튼 세 가지 톤을 건물·층·칸으로 고정 배정.
+        const low3 = b.height < 12, step = low3 ? 5 : 3, half = low3 ? .6 : .8, cols = Math.floor(len / step);
+        if (!cols || dist > 250) return;
+        const tones = [[], [], []];
+        let seed = 0; for (const ch of String(b.id)) seed = (seed * 31 + ch.charCodeAt(0)) >>> 0;
         for (let fl = 0; fl < floors; fl++) for (let c = 0; c < cols; c++) {
-          const t0 = ((c + .5) * len / cols - .7) / len, t1 = ((c + .5) * len / cols + .7) / len, z0 = fl * 2.8 + .9 + foot, z1 = z0 + 1.3;
-          const at = t => ({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t });
-          path([{ ...at(t0), z: z0 }, { ...at(t1), z: z0 }, { ...at(t1), z: z1 }, { ...at(t0), z: z1 }], false);
+          const t0 = ((c + .5) * len / cols - half) / len, t1 = ((c + .5) * len / cols + half) / len, z0 = fl * 2.8 + .8 + foot, z1 = z0 + 1.4;
+          tones[((seed + fl * 7 + c * 13 + i * 5) >>> 0) % 7 < 4 ? 0 : (seed + fl * 3 + c) % 5 ? 1 : 2].push([{ ...at(t0), z: z0 }, { ...at(t1), z: z0 }, { ...at(t1), z: z1 }, { ...at(t0), z: z1 }]);
         }
-        ctx.fillStyle = tint('#56707d', .7 + k * .4); ctx.fill();
+        ['#7f9db0', '#3f5463', '#c9c1ad'].forEach((glass, j) => {
+          if (!tones[j].length) return;
+          ctx.beginPath(); for (const w of tones[j]) path(w, false);
+          ctx.fillStyle = tint(glass, .75 + k * .35); ctx.fill();
+          if (dist < 80) { ctx.strokeStyle = tint(facade, k * .7); ctx.stroke(); } // 가까우면 창틀
+        });
       });
       path(pts.map(p => ({ ...p, z: top }))); ctx.fillStyle = '#a9aba5'; ctx.fill(); ctx.strokeStyle = '#8f918b'; ctx.stroke();
     }
