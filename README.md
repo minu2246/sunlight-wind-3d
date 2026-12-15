@@ -61,9 +61,11 @@
 - [MapLibre GL JS](https://maplibre.org/maplibre-gl-js/docs/) — 웹 지도와 3D 건물 표현
 - [OpenFreeMap](https://openfreemap.org/) — 공개 벡터 지도
 - [OpenStreetMap](https://www.openstreetmap.org/) / [Overture Maps](https://overturemaps.org/) — 지도·건물 데이터 계열
-- [AltimeterCloud API](https://www.altimetercloud.com/api/docs/places/) — 장소 검색·건물 조회
+- [카카오 로컬 API](https://developers.kakao.com/docs/latest/ko/local/dev-guide) / [브이월드](https://www.vworld.kr/) — 지번 주소 검색, 건축물대장 기반 건물 윤곽·높이
+- [AWS Terrain Tiles (Terrarium)](https://registry.opendata.aws/terrain-tiles/) — 지형 고도
+- [기상청 ASOS 시간자료](https://www.data.go.kr/data/15057210/openapi.do) — 실측 바람(선택)
 - [SunCalc](https://github.com/mourner/suncalc) — 태양 위치 계산 참고 구현
-- [Open-Meteo](https://open-meteo.com/en/docs) — 향후 날씨·대기질 입력 후보 (**현 환기 기능과 혼동 금지**)
+- [Open-Meteo](https://open-meteo.com/en/docs) — 과거 바람(ERA5 재분석 5년, 현재 사용 중). 날씨·대기질은 향후 후보 (**현 환기 기능과 혼동 금지**)
 
 ## 🎯 대상 사용자와 차별화 방향
 
@@ -107,13 +109,21 @@
 | 항목 | 현재 상태 |
 |---|---|
 | 날짜·시간별 태양 방향과 창문 중심 광선 차폐 | ✅ 프로토타입 구현 |
-| 방 회전, 창문 벽, 층수, 앞 건물 높이 조절 | ✅ 프로토타입 구현 |
+| 방 회전, 창문 벽, 층수 조절 · 화면 아래 고정 시간 막대(낮·박명·밤, 일출·일몰) | ✅ 프로토타입 구현 |
 | 5분 간격 하루 직사광 가능 구간 표시 | ✅ 프로토타입 구현 |
+| 동지 일조 기준 판정(9~15시 연속 2시간 / 8~16시 합계 4시간) | ✅ 어림 판정 (법적 판단 아님) |
+| 카카오 지번 검색 → PNU로 내 건물 확정, V-World 건축물대장 높이 | ✅ 구현 (키 필요) |
+| 중복·지하·빈 건물 기록 정리 | ✅ 구현 (서울시청 겹침 56 → 2쌍) |
+| 실제 지형(Terrarium DEM) 반영: 지반고·지평선 차폐·지도 지형 | ✅ 구현 (약 30m 해상도) |
+| 실제 지도 3D: 창 무늬 외벽·옥상·해 그림자·밤 화면 | ✅ 구현 |
+| 방 안 3D: 창밖 실제 건물, 제자리 둘러보기, 창문 여러 개 | ✅ 구현 |
+| 계절 바람장미·창문별 바람·맞통풍·빌딩풍 주의 구역 | ✅ 경험칙 어림 (CFD 아님) |
+| 기상청 ASOS 실측 바람 | 🔧 코드 구현, 실제 키로 미검증 |
 | WGS84 GeoJSON 파일 수동 입력 | ✅ 구현 |
 | 주소·장소 검색 및 공개 건물 외곽선 조회 | ✅ 구현 (외부 API·데이터 가용성 의존) |
 | 지역 3D 지도와 건물 선택 | ✅ 구현 (WebGL·외부 타일 의존) |
 | 3D 지도 장애 시 자체 장면 폴백 | ✅ 구현 |
-| 실제 세대 외벽에 방 위치 정확히 고정 | 🔧 정밀화 필요 |
+| 실제 세대 외벽에 방 위치 고정 | ✅ 3D 지도 외벽 클릭 → 클릭한 벽·높이(층수)에 배치 |
 | 차양·발코니·창문 전체 개구부 정밀 계산 | ⬜ 미구현 |
 | 실측 채광 결과와의 정량 비교 | ⬜ 미검증 |
 | 날씨·미세먼지 기반 환기 추천 | ⬜ 미구현 |
@@ -136,11 +146,11 @@
 
 ## 🧪 검증 계획과 한계
 
-**실행 가능한 기본 검증:** `npm test` 또는 `node --test tests/*.test.mjs`. 실제 테스트 통과 건수는 이번 README 편집에서 측정하지 않았으므로 기재하지 않습니다.
+**실행 가능한 기본 검증:** `npm test` 또는 `node --test tests/*.test.mjs`. 2026-12-15 기준 48개 통과.
 
 **추가로 필요한 검증:** 태양 방위각 기준값, 창문 반대 방향의 태양, 건물 완전 차폐/부분 차폐, 높이·거리 변경 시 단조성, 카메라 회전과 방 회전의 분리, 지도·창밖·계산의 동일 형상 사용, 외부 API 실패와 높이 결측 처리, 실제 장소에서의 관찰 시간 비교.
 
-**핵심 한계:** 주변 건물의 높이·윤곽 정확도, 지형·차양 누락, 세대의 실제 위치와 창문 면적 미반영, 단일 광선 근사, 날씨 미반영. 특히 높이가 없는 건물에 화면 표시용으로 사용하는 **임시 14m는 일조 계산 근거가 아닙니다.**
+**핵심 한계:** 주변 건물의 높이·윤곽 정확도, 지형 해상도(약 30m)·차양 누락, 세대의 실제 위치와 창문 면적 미반영, 단일 광선 근사, 날씨 미반영. 특히 높이가 없는 건물에 화면 표시용으로 사용하는 **임시 14m는 일조 계산 근거가 아닙니다.**
 
 ## 🗺️ 향후 로드맵
 
@@ -150,7 +160,7 @@
 4. **환기 기능:** 풍향·풍속·강수·대기질 API를 연결하고 추천 근거와 결측 정보를 표시.
 5. **확장 검토:** 다중 방·다중 창문, 관찰 기록, 지역별 데이터 품질 평가.
 
-> 상세 제품 요구사항과 완료 기준은 [제품/기술 명세 v0.1](docs/spec-v0.1.md)을 참고하세요.
+> 상세 제품 요구사항과 완료 기준은 [제품/기술 명세 v0.1](docs/spec-v0.1.md)을 참고하세요. 구현 상태와 다음 작업은 [개발 HANDOFF](docs/development-handoff.md)에 기록합니다.
 
 ## 🗺️ 실제 지도·3D 화면 사용법
 
@@ -158,31 +168,34 @@
 
 1. 검색창에 장소나 주소(첫 시험은 `서울시청` 권장)를 입력하고 **주변 건물 보기**를 누릅니다.
 2. 검색 결과를 확인하고 **내 건물 선택**에서 건물을 고릅니다. 지도·창밖 미리보기·차폐 계산은 선택된 건물의 위치를 공유합니다.
-3. **지역 전체 3D**에서 건물을 클릭해 선택하거나, 드래그·휠(터치 시 두 손가락)로 시점을 바꿉니다. **시점 초기화**로 돌아갈 수 있습니다.
-4. 아래쪽 북쪽 고정 지도와 창밖 시점을 비교하고, 방 회전·층수·창문이 붙은 벽·날짜·시간을 조절합니다.
+3. **지역 전체 3D**에서 건물을 클릭해 선택하고, 선택한 건물의 외벽을 한 번 더 클릭하면 그 벽·높이에 창문이 놓입니다(층수 자동). 또는 드래그·휠(터치 시 두 손가락)로 시점을 바꿉니다. **시점 초기화**로 돌아갈 수 있습니다.
+4. **방 안 3D**에서 창밖을 둘러보고(←→·Shift+휠·우클릭 드래그로 제자리 회전), 화면 아래 시간 막대로 날짜·시각을 바꿉니다. 04에서 직사광·동지 기준, 05에서 바람·빌딩풍을 확인합니다.
 
 초기 자체 3D 모형은 약 **500m 정사각형** 영역을 다룹니다. 건물은 사진 기반의 정밀 모델이 아닌 외곽선 돌출 형상입니다. 실제 벡터 지도에서는 도로·지명과 건물 레이어를 함께 표시하며, 주황색 선은 창문 바깥 방향을 뜻합니다. 외부 지도 로딩이 실패하면 자체 3D 모형으로 대체됩니다.
 
-개발용 GeoJSON 파일 입력도 지원합니다. WGS84 FeatureCollection의 건물 외곽선을 사용하며, 서울시청 시험 원점에서 **250m 이내·최대 250개 건물** 제한이 있습니다. 형식은 [건물 데이터 계약](docs/building-data-contract.md)을 참고하세요.
+개발용 GeoJSON 파일 입력도 지원합니다. WGS84 FeatureCollection의 건물 외곽선을 사용하며, 파일 건물 좌표의 중심에서 **500m 이내·최대 250개 건물** 제한이 있습니다. 형식은 [건물 데이터 계약](docs/building-data-contract.md)을 참고하세요.
 
 ## 🔐 데이터·지도 운영 및 주의사항
 
 | 항목 | 현재 동작·주의점 |
 |---|---|
-| 장소·건물 조회 | AltimeterCloud Places/Buildings API 사용. 검색어와 좌표가 외부 서비스로 전달되며 인터넷 연결 필요 |
-| 건물 원천 | OpenStreetMap/Overture Maps 계열 데이터. 지역별 누락·높이 결측 가능 |
+| 장소·주소 검색 | 카카오 주소 API(지번, 키 필요) + OpenStreetMap Nominatim. 검색어와 좌표가 외부 서비스로 전달되며 인터넷 연결 필요 |
+| 건물 원천 | 브이월드 GIS건물통합정보(건축물대장 높이·층수, 키 필요) + 도로명주소 건물. 키가 없으면 OpenStreetMap Overpass. 지역별 누락·높이 결측 가능 |
+| 지형 | AWS Terrarium 고도 타일(키 불필요, 우리나라 SRTM 약 30m) |
+| 바람 | Open-Meteo ERA5 재분석 5년(키 불필요). `KMA_SERVICE_KEY`가 있으면 기상청 ASOS 가까운 관측소 실측 |
 | 지도 표시 | MapLibre GL JS 6.22.0(브라우저 외부 로드) + OpenFreeMap 벡터 타일. WebGL 필요 |
 | 높이 미상 건물 | 화면에만 임시 **14m**로 표시할 수 있으며 **일조 계산의 실제 높이로 사용하지 않음** |
 | 브라우저 저장 | 방 설정 슬라이더는 로컬 저장. 검색 결과·건물 데이터는 프로젝트용 브라우저 저장소에 자동 보관하지 않음 |
-| 서버 캐시 | 외부 조회 결과는 서버 메모리에 약 24시간 캐시되며 서버 종료 시 소멸 |
+| 서버 캐시 | 외부 조회 결과는 서버 메모리에 캐시(건물 약 24시간, 바람 30일)되며 서버 종료 시 소멸 |
+| API 키 | `.env.local`(Git 제외)에 `KAKAO_REST_API_KEY`, `VWORLD_API_KEY`, `VWORLD_DOMAIN`, 선택 `KMA_SERVICE_KEY`. 형식은 `.env.example` 참고. 키를 저장소·로그에 넣지 않음 |
 | 업로드 | 개발용 GeoJSON 파일은 서버로 전송하거나 자동 저장하지 않음 |
 | 파일·용량 관리 | `npm run storage:report` 사용. 자세한 내용은 [로컬 저장 정책](docs/storage-policy.md) |
 
-**출처·라이선스:** [AltimeterCloud Places](https://www.altimetercloud.com/api/docs/places/) · [Buildings](https://www.altimetercloud.com/api/docs/buildings/) · [OpenFreeMap](https://openfreemap.org/tos/) · [MapLibre 3D 예제](https://maplibre.org/maplibre-gl-js/docs/examples/display-buildings-in-3d/). 데이터 계열별 ODbL 및 GeoNames CC BY 4.0 등 표시·재사용 조건을 배포 전 재확인해야 합니다.
+**출처·라이선스:** [브이월드(국토교통부)](https://www.vworld.kr/) · [카카오](https://developers.kakao.com/) · © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) (ODbL) · [Tilezen/AWS Terrain](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) · [Open-Meteo](https://open-meteo.com/) (CC BY 4.0) · 기상청(공공누리 제1유형) · [OpenFreeMap](https://openfreemap.org/tos/) · [MapLibre 3D 예제](https://maplibre.org/maplibre-gl-js/docs/examples/display-buildings-in-3d/). 데이터 계열별 ODbL 및 GeoNames CC BY 4.0 등 표시·재사용 조건을 배포 전 재확인해야 합니다.
 
 ## 🚀 실행 방법
 
-Node.js 설치 후 저장소 루트에서 실행합니다.
+Node.js 24 이상 설치 후 저장소 루트에서 실행합니다. 지번 주소 검색과 건축물대장 높이를 쓰려면 `.env.example`을 참고해 `.env.local`에 키를 넣습니다(없어도 OpenStreetMap 자료로 동작).
 
 ```powershell
 npm run dev

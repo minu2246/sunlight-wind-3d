@@ -47,22 +47,65 @@ export function firstBuildingHit(origin, bearing, buildings) {
   return nearest;
 }
 
-export function directSunAt({ room, wall, sun, buildings, floor = 1, floorHeight = 2.8, sill = 0.9, windowHeight = 1.2 }) {
+// 지형 단면(방위를 horizon.length 등분, [{d, h}], h는 주소 지반고 기준)에서 해를 가리는 첫 지점. height는 창문의 지반고 기준 높이.
+export function terrainHit(terrain, sun, height) {
+  const n = terrain?.horizon?.length;
+  const samples = n && terrain.horizon[Math.round(sun.azimuth / (360 / n)) % n];
+  return samples?.find(s => s.h >= height + s.d * Math.tan(rad(sun.altitude))) || null;
+}
+
+// ponytail: samples the window centre and both side edges only; add more points if narrow gaps between buildings matter.
+export function directSunAt({ room, wall, sun, buildings, floor = 1, floorHeight = 2.8, sill = 0.9, windowHeight = 1.2, windowWidth = 0, offset = 0, terrain = null }) {
   if (sun.altitude <= 0) return { possible: false, reason: '태양이 지평선 아래' };
   const normal = direction(windowBearing(room, wall));
   if (dot(normal, direction(sun.azimuth)) <= 0) return { possible: false, reason: '창문 반대편의 태양' };
-  const origin = windowPosition(room, wall);
   const height = (floor - 1) * floorHeight + sill + windowHeight / 2;
+  const ridge = terrainHit(terrain, sun, height);
+  if (ridge) return { possible: false, reason: `지형(산·언덕) 차폐 · 약 ${(ridge.d / 1000).toFixed(1)}km 앞 +${Math.round(ridge.h)}m`, ridge };
+  const offsets = windowWidth > 0 ? [0, -windowWidth / 2, windowWidth / 2] : [0];
+  const results = offsets.map(o => sunFrom(windowPosition(room, wall, offset + o), height, sun, buildings));
+  const lit = results.filter(result => result.possible === true).length;
+  if (lit && lit < results.length) return { ...results.find(result => result.possible === true), reason: `창문 일부 직사광 (${lit}/${results.length} 지점)` };
+  return results.find(result => result.possible === true) ?? results.find(result => result.possible === null) ?? results[0];
+}
+
+function sunFrom(origin, height, sun, buildings) {
   const candidates = [...buildings].map(building => firstBuildingHit(origin, sun.azimuth, [building])).filter(Boolean).sort((a, b) => a.distance - b.distance);
   let unknown = null;
   for (const hit of candidates) {
     if (hit.building.height === null || hit.building.height === undefined) { unknown ??= hit; continue; }
-    if (hit.building.height >= height + hit.distance * Math.tan(rad(sun.altitude))) {
-      return { possible: false, reason: `${hit.building.name} 차폐`, hit };
+    if ((hit.building.base || 0) + hit.building.height >= height + hit.distance * Math.tan(rad(sun.altitude))) {
+      return { possible: false, reason: `${hit.building.name} 차폐${hit.building.estimated ? ` (추정 높이 ${hit.building.height.toFixed(1)}m)` : ""}`, hit };
     }
   }
   if (unknown) return { possible: null, reason: `${unknown.building.name} 높이 미상`, hit: unknown };
   return { possible: true, reason: '맑은 하늘 기준 직사광 가능', hit: candidates[0] || null };
+}
+
+// 창문 구간 a→b(방 기준 좌표)를 지난 햇빛이 방 바닥(높이 0)에 닿는 사각형. sunAzimuth는 방 기준 방위(태양 방위 - 방 회전).
+export function floorPatch(a, b, sill, top, sunAzimuth, altitude) {
+  const t = 1 / Math.tan(rad(altitude)), d = direction(sunAzimuth);
+  const at = (p, z) => ({ x: p.x - d.x * z * t, y: p.y - d.y * z * t });
+  return [at(a, sill), at(b, sill), at(b, top), at(a, top)];
+}
+
+// 3D 점들을 빛 방향 light로 평면(axis = value)까지 밀어 그 평면에 맺히는 모양을 구한다. 빛이 평면 반대쪽으로 가면 null.
+export function projectAlong(points, light, axis, value) {
+  if (Math.abs(light[axis]) < 1e-9) return null;
+  const ts = points.map(p => (value - p[axis]) / light[axis]);
+  if (ts.some(t => t <= 1e-6)) return null;
+  return points.map((p, i) => ({ x: p.x + light.x * ts[i], y: p.y + light.y * ts[i], z: p.z + light.z * ts[i] }));
+}
+
+// 상자 모양 방(가로 halfX·세로 halfY 반폭, 바닥 z=0) 안에서 점 p를 지난 빛이 처음 닿는 바닥/벽 지점.
+export function exitPoint(p, light, halfX, halfY) {
+  const ts = [
+    light.x ? ((light.x > 0 ? halfX : -halfX) - p.x) / light.x : Infinity,
+    light.y ? ((light.y > 0 ? halfY : -halfY) - p.y) / light.y : Infinity,
+    light.z < 0 ? -p.z / light.z : Infinity
+  ].filter(t => t > 1e-6);
+  const t = Math.min(...ts);
+  return { x: p.x + light.x * t, y: p.y + light.y * t, z: p.z + light.z * t };
 }
 
 export function rectangle(cx, cy, width, depth) {

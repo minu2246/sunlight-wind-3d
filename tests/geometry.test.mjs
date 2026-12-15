@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { windowBearing, directSunAt, rectangle, firstBuildingHit } from '../src/geometry.mjs';
+import { windowBearing, directSunAt, rectangle, firstBuildingHit, floorPatch, projectAlong, exitPoint } from '../src/geometry.mjs';
 import { solarPosition } from '../src/solar.mjs';
 
 const room = { center: { x: 0, y: 0 }, width: 4, depth: 4, rotation: 0 };
@@ -32,6 +32,37 @@ test('낮은 앞 건물이 통과되어도 뒤의 높은 건물은 검사한다'
   assert.equal(result.hit.building.id, 'high');
 });
 
+test('창문 폭이 넓으면 가장자리로 드는 직사광도 판정한다', () => {
+  const block = { id: 'narrow', name: '좁은 건물', footprint: rectangle(0, -12, 2, 4), height: 15 };
+  const sun = { azimuth: 180, altitude: 20 };
+  assert.equal(directSunAt({ room, wall: 'south', sun, buildings: [block], windowWidth: 0.6 }).possible, false);
+  const wide = directSunAt({ room, wall: 'south', sun, buildings: [block], windowWidth: 3 });
+  assert.equal(wide.possible, true);
+  assert.match(wide.reason, /창문 일부/);
+});
+
+test('창문 위치(offset)를 옮기면 그 위치에서 차폐를 본다', () => {
+  const block = { id: 'side', name: '옆 건물', footprint: rectangle(-1, -12, 2, 4), height: 15 };
+  const sun = { azimuth: 180, altitude: 20 };
+  assert.equal(directSunAt({ room, wall: 'south', sun, buildings: [block], offset: -1 }).possible, false);
+  assert.equal(directSunAt({ room, wall: 'south', sun, buildings: [block], offset: 1.5 }).possible, true);
+});
+
+test('바닥 햇빛 영역은 창 높이만큼 방 안쪽으로 밀린다', () => {
+  const patch = floorPatch({ x: -1, y: -2.5 }, { x: 1, y: -2.5 }, 0.9, 2.1, 180, 45);
+  assert.deepEqual(patch.map(p => [Math.round(p.x * 100) / 100, Math.round(p.y * 100) / 100]), [[-1, -1.6], [1, -1.6], [1, -0.4], [-1, -0.4]]);
+});
+
+test('빛은 처음 닿는 바닥이나 맞은편 벽에 맺힌다', () => {
+  const low = { x: 0, y: 0.7071, z: -0.7071 }; // 남쪽에서 45° 높이로 북쪽을 향하는 빛
+  const floorHit = exitPoint({ x: 0, y: -2.5, z: 1 }, low, 3, 2.5);
+  assert.deepEqual([floorHit.y, floorHit.z].map(v => Math.round(v * 100) / 100 + 0), [-1.5, 0]);
+  const flat = { x: 0, y: 0.9848, z: -0.1736 }; // 10° 높이: 바닥보다 북쪽 벽에 먼저 닿는다
+  assert.equal(Math.round(exitPoint({ x: 0, y: -2.5, z: 2 }, flat, 3, 2.5).y * 100) / 100, 2.5);
+  assert.equal(projectAlong([{ x: 0, y: -2.5, z: 1 }], low, 'y', -2.5), null);
+  assert.equal(Math.round(projectAlong([{ x: 0, y: -2.5, z: 1 }], low, 'z', 0)[0].y * 100) / 100, -1.5);
+});
+
 test('높이 없는 가림 건물은 직사광 가능으로 단정하지 않는다', () => {
   const unknown = { id: 'unknown', name: '높이 미상 건물', footprint: rectangle(0, -12, 8, 4), height: null };
   const result = directSunAt({ room, wall: 'south', sun: { azimuth: 180, altitude: 20 }, buildings: [unknown] });
@@ -45,4 +76,22 @@ test('서울 동지 정오는 남쪽 낮은 태양, 아침은 동쪽 태양', ()
   assert.ok(noon.altitude > 25 && noon.altitude < 35);
   assert.ok(noon.azimuth > 170 && noon.azimuth < 190);
   assert.ok(morning.azimuth > 110 && morning.azimuth < 155);
+});
+
+test('지형 단면과 건물 바닥 높이 차를 직사광 판정에 반영한다', () => {
+  const room = { center: { x: 0, y: 0 }, width: 6, depth: 5, rotation: 0 };
+  const sun = { azimuth: 180, altitude: 10 };
+  const flat = directSunAt({ room, wall: 'south', sun, buildings: [] });
+  assert.equal(flat.possible, true);
+  const horizon = Array.from({ length: 72 }, () => [{ d: 400, h: 0 }, { d: 2000, h: 0 }]);
+  horizon[36] = [{ d: 400, h: 0 }, { d: 2000, h: 400 }]; // 남쪽 2km 앞 400m 산: 올려본각 11.3° > 태양고도 10°
+  const hill = directSunAt({ room, wall: 'south', sun, buildings: [], terrain: { horizon } });
+  assert.equal(hill.possible, false);
+  assert.match(hill.reason, /지형/);
+  assert.equal(directSunAt({ room, wall: 'south', sun: { azimuth: 180, altitude: 15 }, buildings: [], terrain: { horizon } }).possible, true);
+  // 남쪽 30m 앞 10m 건물: 평지면 안 가리지만(30·tan10° ≈ 5.3m + 창 1.5m) 바닥이 0m여도 가리는지 비교
+  const box = y => [{ x: -20, y }, { x: 20, y }, { x: 20, y: y - 10 }, { x: -20, y: y - 10 }];
+  const low = { id: 'a', name: '앞 건물', footprint: box(-30), height: 5, base: 0 };
+  assert.equal(directSunAt({ room, wall: 'south', sun, buildings: [low] }).possible, true);
+  assert.equal(directSunAt({ room, wall: 'south', sun, buildings: [{ ...low, base: 4 }] }).possible, false); // 언덕 위 4m
 });

@@ -1,14 +1,20 @@
-import { add, scale, direction, rotate, windowPosition, windowBearing, rectangle, directSunAt, firstBuildingHit, rad } from './geometry.mjs';
-import { solarPosition, dailyIntervals } from './solar.mjs';
-import { normalizeBuildings } from './geodata.mjs';
+import { WALLS, add, scale, direction, rotate, windowPosition, windowBearing, rectangle, directSunAt, firstBuildingHit, rad, floorPatch, projectAlong, exitPoint } from './geometry.mjs';
+import { solarPosition, dailyIntervals, solsticeVerdict } from './solar.mjs';
+import { normalizeBuildings, estimateMissingHeights, geojsonCenter, pickHomeBuilding, toLocal, wallAnchor, wallHit } from './geodata.mjs';
 import { fitCamera, drawNeighborhood, pointInPolygon } from './neighborhood3d.mjs';
-import { createRealMap } from './map3d.mjs';
+import { facadeColor, createRealMap } from './map3d.mjs';
+import { SEASONS, SECTOR_NAMES, windowWind, roomVentilation, windGrade, draftShare, windPeriod, prevailing, windAtHeight, windHotspots } from './wind.mjs';
+import { flowSetup, streamlines, passBy, seeded, lengths, pointAt } from './windflow.mjs';
 
 const $ = id => document.getElementById(id);
 const room = { center: { x: 0, y: 0 }, width: 6, depth: 5, rotation: 0 };
 const site = { latitude: 37.5665, longitude: 126.978 };
-let importedBuildings = null;
+let importedBuildings = null, terrain = null; // terrain: 지형 고도(주소 지반고, 방위별 단면). 없으면 평지로 계산
 let homeId = null;
+let provisionalId = null; // 주소 건물로 확인되지 않은 자동 선택 건물
+let roomAnchor = null; // 클릭한 외벽 안쪽에 붙인 방 중심. 없으면 건물 중심에 임시 배치
+let mapTransform = null; // 2D 위치도 화면 좌표 → 지역 좌표 변환용
+let mapZoom = 4; // 2D 위치도 배율. 1 = 불러온 건물 전체, 기본은 방 주변 확대
 let searchResults = [];
 let requestVersion = 0;
 let realMap = null;
@@ -18,19 +24,23 @@ async function json(url) {
   if (!response.ok) throw new Error(data.error || '데이터를 가져오지 못했습니다.');
   return data;
 }
-function selectBuildings(result, label) {
+const HEIGHT_NOTES = { levels: ' (층수 추정)', nearby: ' (주변 건물로 추정)', small: ' (소형 부속 건물 추정 3m)' };
+const heightNote = b => b.height === null ? '높이 미상' : `${b.height.toFixed(1)}m${b.estimated ? HEIGHT_NOTES[b.heightSource] ?? ' (추정)' : ''}`;
+function selectBuildings(result, label, pnu) {
   const parsed = normalizeBuildings(result.geojson, site, { radius: 400 });
   if (!parsed.buildings.length) throw new Error('이 위치 근처에 표시 가능한 건물이 없습니다. 다른 장소를 선택하세요.');
-  importedBuildings = parsed.buildings;
+  importedBuildings = estimateMissingHeights(parsed.buildings);
+  terrain = result.terrain || null;
   const selector = $('homeBuilding'); selector.replaceChildren();
-  for (const building of importedBuildings) selector.add(new Option(`${building.name} · ${building.height === null ? '높이 미상' : `${building.height.toFixed(1)}m${building.estimated ? ' (추정)' : ''}`}`, building.id));
+  for (const building of importedBuildings) selector.add(new Option(`${building.name} · ${heightNote(building)}`, building.id));
   selector.disabled = false;
-  homeId = importedBuildings.reduce((nearest, building) => {
-    const a = buildingCenter(building), b = buildingCenter(nearest);
-    return Math.hypot(a.x, a.y) < Math.hypot(b.x, b.y) ? building : nearest;
-  }, importedBuildings[0]).id;
+  roomAnchor = null;
+  const pick = pickHomeBuilding(importedBuildings, undefined, pnu);
+  homeId = pick.building.id;
+  provisionalId = pick.provisional ? homeId : null;
   selector.value = homeId;
-  $('dataStatus').textContent = `${label}: 건물 ${importedBuildings.length}개 표시 · 높이 미상 ${importedBuildings.filter(b => b.height === null).length}개. 목록에서 실제 집 건물을 선택하세요. ${result.status === 'partial' || result.truncated ? '일부 건물 자료가 누락되었을 수 있습니다.' : ''}`;
+  if (pick.provisional) selector.selectedOptions[0].text += ` · 임시 선택(주소 건물 아님, 약 ${Math.round(pick.distance)}m)`;
+  $('dataStatus').textContent = `${pick.provisional ? `⚠ 주소 좌표를 포함하는 건물 윤곽이 데이터에 없습니다. 약 ${Math.round(pick.distance)}m 떨어진 가장 가까운 건물을 임시 선택했을 뿐 주소의 건물이 아닐 수 있습니다. 지도에서 실제 건물을 직접 선택하세요.` : '주소 좌표 또는 지번(필지)에 해당하는 건물을 자동 선택했습니다.'} ${label}: 건물 ${importedBuildings.length}개 표시 · 높이 미상 ${importedBuildings.filter(b => b.height === null).length}개 · 대장 기록 없어 추정 ${importedBuildings.filter(b => ['nearby', 'small'].includes(b.heightSource)).length}개. 목록에서 실제 집 건물을 선택하세요. ${terrain ? `지형 반영(주소 지반고 ${Math.round(terrain.ground)}m, 건물 바닥 높이 차 ${Math.round(Math.min(...importedBuildings.map(b => b.base)))}~+${Math.round(Math.max(...importedBuildings.map(b => b.base)))}m). ` : `⚠ 지형 고도를 받지 못해 평지로 계산합니다${result.terrainError ? ` (${result.terrainError})` : ''}. `}${result.status === 'partial' || result.truncated ? '일부 건물 자료가 누락되었을 수 있습니다.' : ''}`;
   render();
 }
 async function loadPlace(place) {
@@ -40,7 +50,8 @@ async function loadPlace(place) {
     const result = await json(`/api/buildings?lat=${encodeURIComponent(place.lat)}&lon=${encodeURIComponent(place.lon)}`);
     if (version !== requestVersion) return;
     site.latitude = place.lat; site.longitude = place.lon;
-    selectBuildings(result, place.name);
+    loadWind(place.lat, place.lon);
+    selectBuildings(result, place.name, place.pnu);
   } catch (error) { if (version === requestVersion) $('dataStatus').textContent = `건물 불러오기 실패: ${error.message}`; }
 }
 $('placeForm').addEventListener('submit', async event => {
@@ -59,17 +70,37 @@ $('placeForm').addEventListener('submit', async event => {
   } catch (error) { if (version === requestVersion) $('dataStatus').textContent = `장소 검색 실패: ${error.message}`; }
 });
 $('placeResults').addEventListener('change', event => { const place = searchResults[Number(event.target.value)]; if (place) loadPlace(place); });
-const defaults = { wall: 'south', rotation: 0, floor: 3, height: 16, minute: 720, camera: 0, date: new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' }) };
+const defaults = { wall: 'south', rotation: 0, floor: 3, height: 16, minute: 720, winWidth: 1.8, winHeight: 1.2, winSill: 0.9, date: new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' }) };
 let settings;
 try { settings = { ...defaults, ...JSON.parse(localStorage.getItem('sunlight-demo') || '{}') }; } catch { settings = { ...defaults }; }
-const fieldIds = ['wall', 'rotation', 'floor', 'height', 'minute', 'camera', 'date'];
+// 방의 창문 목록. 왼쪽 설정의 벽·창문 크기 입력은 선택한 창문을 편집한다.
+const wallLength = wall => wall === 'north' || wall === 'south' ? room.width : room.depth;
+function fitWindow(w) {
+  const n = (v, min, max, fallback) => { v = Number(v); return Number.isFinite(v) ? Math.max(min, Math.min(max, v)) : fallback; };
+  const width = n(w.width, .3, wallLength(w.wall), 1.8), sill = n(w.sill, 0, 2.5, .9), slack = (wallLength(w.wall) - width) / 2;
+  return { wall: w.wall, width, sill, height: Math.round(Math.min(n(w.height, .3, 2.8, 1.2), 2.8 - sill) * 100) / 100, offset: n(w.offset, -slack, slack, 0) };
+}
+const current = () => settings.windows[settings.selectedWindow] ?? settings.windows[0];
+function storeSelected() { Object.assign(current(), fitWindow({ ...current(), wall: settings.wall, width: settings.winWidth, height: settings.winHeight, sill: settings.winSill })); }
+function selectWindow(i) {
+  settings.selectedWindow = i;
+  const w = current();
+  Object.assign(settings, { wall: w.wall, winWidth: w.width, winHeight: w.height, winSill: w.sill });
+  for (const id of ['wall', 'winWidth', 'winHeight', 'winSill']) $(id).value = settings[id];
+}
+function initWindows() {
+  if (!Array.isArray(settings.windows) || !settings.windows.length) settings.windows = [fitWindow({ wall: settings.wall, width: settings.winWidth, height: settings.winHeight, sill: settings.winSill })];
+  selectWindow(Math.min(Number(settings.selectedWindow) || 0, settings.windows.length - 1));
+}
+initWindows();
+const fieldIds = ['wall', 'rotation', 'floor', 'minute', 'date', 'winWidth', 'winHeight', 'winSill'];
 for (const id of fieldIds) {
   $(id).value = settings[id];
-  $(id).addEventListener('input', () => { settings[id] = $(id).value; render(); });
+  $(id).addEventListener('input', () => { settings[id] = $(id).value; if (['wall', 'winWidth', 'winHeight', 'winSill'].includes(id)) storeSelected(); if (id === 'rotation') roomAnchor = null; render(); });
 }
 $('reset').addEventListener('click', () => {
-  settings = { ...defaults };
-  importedBuildings = null; homeId = null;
+  settings = { ...defaults }; initWindows();
+  importedBuildings = null; homeId = null; provisionalId = null; roomAnchor = null;
   site.latitude = 37.5665; site.longitude = 126.978;
   $('buildingFile').value = '';
   $('homeBuilding').replaceChildren(new Option('파일을 먼저 불러오세요', ''));
@@ -83,13 +114,17 @@ $('buildingFile').addEventListener('change', async event => {
   if (!file) return;
   try {
     if (file.size > 5_000_000) throw new Error('5MB 이하의 파일을 선택하세요.');
-    const result = normalizeBuildings(JSON.parse(await file.text()), site, { radius: 250 });
-    if (!result.buildings.length) throw new Error('서울시청 기준 250m 안에 읽을 수 있는 건물 도형이 없습니다. WGS84 좌표를 확인하세요.');
+    const geojson = JSON.parse(await file.text());
+    const center = geojsonCenter(geojson);
+    const result = normalizeBuildings(geojson, center, { radius: 500 });
+    if (!result.buildings.length) throw new Error('파일 중심에서 500m 안에 읽을 수 있는 건물 도형이 없습니다. WGS84 좌표를 확인하세요.');
+    site.latitude = center.latitude; site.longitude = center.longitude; terrain = null; loadWind(center.latitude, center.longitude);
     if (result.buildings.length > 250) throw new Error('현재 검증 화면은 건물 250개까지만 처리합니다. 범위를 줄인 파일을 선택하세요.');
-    importedBuildings = result.buildings;
+    importedBuildings = estimateMissingHeights(result.buildings);
     const selector = $('homeBuilding'); selector.replaceChildren();
-    for (const building of importedBuildings) selector.add(new Option(`${building.name} · ${building.height === null ? '높이 미상' : `${building.height.toFixed(1)}m${building.estimated ? ' (층수 추정)' : ''}`}`, building.id));
+    for (const building of importedBuildings) selector.add(new Option(`${building.name} · ${heightNote(building)}`, building.id));
     selector.disabled = false;
+    roomAnchor = null;
     homeId = importedBuildings.reduce((nearest, building) => {
       const center = buildingCenter(building);
       return Math.hypot(center.x, center.y) < Math.hypot(buildingCenter(nearest).x, buildingCenter(nearest).y) ? building : nearest;
@@ -99,7 +134,53 @@ $('buildingFile').addEventListener('change', async event => {
     render();
   } catch (error) { $('dataStatus').textContent = `불러오기 실패: ${error.message}`; }
 });
-$('homeBuilding').addEventListener('change', event => { homeId = event.target.value; render(); });
+$('homeBuilding').addEventListener('change', event => { homeId = event.target.value; provisionalId = null; roomAnchor = null; render(); });
+// 선택 건물의 클릭한 외벽에 창문을 두고, 방을 그 벽 안쪽에 붙인다(창문 = 방의 '남쪽' 벽, 회전으로 방향 맞춤).
+// ray(3D 지도 클릭 광선)가 있으면 광선이 처음 닿는 벽과 높이(→ 층수)를 쓰고, 없으면(2D 평면도) 클릭점과 가장 가까운 벽.
+// 방(폭 room.width)은 그 벽 구간 안에 들어오게 밀어 넣고, 창은 클릭한 자리에 남도록 창 위치(offset)로 보정한다.
+function placeWindowAt(point, ray) {
+  const home = importedBuildings?.find(building => building.id === homeId);
+  if (!home) return;
+  const base = terrain ? terrain.ground + (home.base || 0) : ray?.ground.z ?? 0; // 해발 m(home.base는 주소 지반고 기준 차이)
+  const anchor = (ray && home.height != null && wallHit(home.footprint, base, home.height, ray.camera, ray.ground)) || wallAnchor(home.footprint, point);
+  if (!anchor) return;
+  settings.wall = 'south'; $('wall').value = 'south';
+  settings.rotation = Math.round(((anchor.bearing - 180 + 540) % 360) - 180); $('rotation').value = settings.rotation;
+  const length = Math.hypot(anchor.b.x - anchor.a.x, anchor.b.y - anchor.a.y), e = { x: (anchor.b.x - anchor.a.x) / length, y: (anchor.b.y - anchor.a.y) / length };
+  const along = (anchor.point.x - anchor.a.x) * e.x + (anchor.point.y - anchor.a.y) * e.y;
+  const centerAlong = length >= room.width ? Math.max(room.width / 2, Math.min(length - room.width / 2, along)) : length / 2;
+  const wallCenter = add(anchor.a, scale(e, centerAlong)), ex = rotate({ x: 1, y: 0 }, settings.rotation);
+  current().offset = (anchor.point.x - wallCenter.x) * ex.x + (anchor.point.y - wallCenter.y) * ex.y; storeSelected();
+  roomAnchor = add(wallCenter, scale(direction(anchor.bearing), -room.depth / 2));
+  let floorNote = '';
+  if (anchor.z != null && home.height != null) {
+    const floor = Math.max(1, Math.min(Number($('floor').max), Math.floor((anchor.z - base) / 2.8) + 1));
+    settings.floor = String(floor); $('floor').value = floor; floorNote = ` · 클릭한 높이 약 ${Math.round(anchor.z - base)}m → ${floor}층`;
+  }
+  $('dataStatus').textContent = `${home.name} 외벽에 창문을 배치했습니다 · 바깥 방향 ${labelBearing(anchor.bearing)}${floorNote}. 다른 외벽을 클릭하면 옮겨집니다.`;
+  render();
+}
+$('map').addEventListener('click', event => {
+  if (!mapTransform || !importedBuildings) return;
+  const { unit, width, height, center } = mapTransform;
+  placeWindowAt({ x: center.x + (event.offsetX - width / 2) / unit, y: center.y - (event.offsetY - height / 2) / unit });
+});
+$('heightForm').addEventListener('submit', event => {
+  event.preventDefault();
+  const selected = importedBuildings?.find(building => building.id === homeId);
+  if (!selected) return;
+  const height = Number($('buildingHeight').value);
+  if (!Number.isFinite(height) || height < 1 || height > 300) {
+    $('dataStatus').textContent = '건물 높이를 1~300m 사이로 입력하세요.';
+    return;
+  }
+  importedBuildings = importedBuildings.map(building =>
+    building.id === homeId ? { ...building, height, estimated: false, userEdited: true } : building);
+  const option = [...$('homeBuilding').options].find(item => item.value === homeId);
+  if (option) option.textContent = `${selected.name} · ${height.toFixed(1)}m (직접 수정)`;
+  $('dataStatus').textContent = `${selected.name} 높이를 ${height.toFixed(1)}m로 반영했습니다. 지도·창밖 화면·일조 판정이 갱신됩니다.`;
+  render();
+});
 
 const sceneView = { azimuth: -35, pitch: 58, zoom: 1, pan: { x: 0, y: 0 } };
 const scenePointers = new Map();
@@ -146,7 +227,7 @@ function endScenePointer(event) {
   if (!pointer) return;
   if (scenePointers.size === 1 && !pointer.moved && importedBuildings) {
     const hit = [...sceneHitAreas].reverse().find(area => pointInPolygon({ x: event.offsetX, y: event.offsetY }, area.vertices));
-    if (hit) { homeId = hit.id; $('homeBuilding').value = homeId; render(); }
+    if (hit) { homeId = hit.id; provisionalId = null; roomAnchor = null; $('homeBuilding').value = homeId; render(); }
   }
   scenePointers.delete(event.pointerId);
   lastPointerDistance = 0;
@@ -169,12 +250,32 @@ function buildingCenter(building) {
   return building.footprint.reduce((point, vertex) => ({ x: point.x + vertex.x / count, y: point.y + vertex.y / count }), { x: 0, y: 0 });
 }
 
+// 낮밤: 태양고도 +6°(낮) ~ −6°(시민박명 끝, 밤) 사이를 0~1로 잇는다. 1 = 낮, 0 = 밤.
+export const daylight = sun => Math.max(0, Math.min(1, (sun.altitude + 6) / 12));
+const mixHex = (a, b, t) => '#' + [1, 3, 5].map(i => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - t) + parseInt(b.slice(i, i + 2), 16) * t).toString(16).padStart(2, '0')).join('');
+// 하루 5분 간격 태양고도로 일출·일몰(고도 −0.833°)과 시간 막대의 낮밤 띠를 만든다. 날짜·위치가 같으면 다시 계산하지 않는다.
+let sunDayKey = '';
+function drawSunDay() {
+  const key = `${settings.date}:${site.latitude.toFixed(3)}:${site.longitude.toFixed(3)}`;
+  if (key === sunDayKey) return; sunDayKey = key;
+  const start = new Date(`${settings.date}T00:00:00+09:00`).getTime(), alt = m => solarPosition(new Date(start + m * 60000), site.latitude, site.longitude).altitude;
+  let rise = null, set = null; const stops = [];
+  for (let m = 0; m <= 1440; m += 5) {
+    const a = alt(m), b = alt(m + 5);
+    if (a < -.833 && b >= -.833) rise = m + 5 * (-.833 - a) / (b - a);
+    if (a >= -.833 && b < -.833) set = m + 5 * (a + .833) / (a - b);
+    if (m % 20 === 0) { const d = Math.max(0, Math.min(1, (a + 6) / 12)); stops.push(`${d >= 1 ? '#f3d48a' : d <= 0 ? '#22324a' : mixHex('#6d5a8e', '#f3d48a', d)} ${(m / 1440 * 100).toFixed(1)}%`); }
+  }
+  $('dayStrip').style.background = `linear-gradient(90deg, ${stops.join(', ')})`;
+  $('sunTimes').textContent = rise === null ? '해가 지지 않거나 뜨지 않음' : `일출 ${formatMinute(Math.round(rise))} · 일몰 ${formatMinute(Math.round(set))}`;
+}
+
 function buildings() {
   if (importedBuildings) return importedBuildings.filter(building => building.id !== homeId).map(building => ({
     ...building, color: building.height === null ? '#b0a899' : building.estimated ? '#8b9da0' : '#517a82'
   }));
   return [
-    { id: 'front', name: '남쪽 앞 건물', height: Number(settings.height), footprint: rectangle(0, -18, 11, 8), color: '#517a82' },
+    { id: 'front', name: '남쪽 앞 건물', height: 16, footprint: rectangle(0, -18, 11, 8), color: '#517a82' },
     { id: 'east', name: '동쪽 건물', height: 22, footprint: rectangle(22, 1, 9, 12), color: '#8b9da0' },
     { id: 'west', name: '서쪽 건물', height: 11, footprint: rectangle(-24, -5, 9, 12), color: '#a9b8aa' }
   ].filter(b => b.height > 0);
@@ -191,7 +292,9 @@ function drawMap(list, bearing, position, sun) {
   const home = importedBuildings?.find(building => building.id === homeId);
   const all = home ? [...list, home] : list;
   const extent = Math.max(37.5, ...all.flatMap(building => building.footprint.map(point => Math.max(Math.abs(point.x - room.center.x), Math.abs(point.y - room.center.y)) + 10)));
-  const unit = Math.min(width, height) / (2 * extent), xy = p => ({ x: width / 2 + (p.x - room.center.x) * unit, y: height / 2 - (p.y - room.center.y) * unit });
+  const unit = Math.min(width, height) / (2 * extent) * mapZoom;
+  mapTransform = { unit, width, height, center: { ...room.center } };
+  const xy = p => ({ x: width / 2 + (p.x - room.center.x) * unit, y: height / 2 - (p.y - room.center.y) * unit });
   ctx.fillStyle = '#eef0ea'; ctx.fillRect(0, 0, width, height);
   ctx.strokeStyle = '#d9e2db'; ctx.lineWidth = 1;
   for (let m = -Math.ceil(extent / 10) * 10; m <= Math.ceil(extent / 10) * 10; m += 10) {
@@ -203,60 +306,586 @@ function drawMap(list, bearing, position, sun) {
     ctx.closePath(); ctx.fillStyle = fill; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = stroke; ctx.stroke();
   }
   for (const b of list) { polygon(b.footprint, b.color); const center = xy(buildingCenter(b)); ctx.fillStyle='#fff'; ctx.font='bold 11px sans-serif'; ctx.textAlign='center'; ctx.fillText(b.height === null ? '?' : `${Math.round(b.height)}m`, center.x, center.y); }
-  polygon(home ? home.footprint : rectangle(0,0,15,13), '#dae0d8', '#758e91');
+  polygon(home ? home.footprint : rectangle(0,0,15,13), '#f8d9c2', '#e4783d'); // 내 건물: 3D 지도와 같은 주황 강조
+  // 건물명(없으면 건물번호). 건물 폭보다 긴 이름은 확대해야 보이고, 내 건물 이름은 항상 보인다.
+  ctx.font = 'bold 11px sans-serif'; ctx.textAlign = 'center'; ctx.lineWidth = 3; ctx.lineJoin = 'round';
+  for (const b of home ? [...list, home] : list) {
+    if (!b.label) continue;
+    const xs = b.footprint.map(point => point.x), c = xy(buildingCenter(b));
+    if (b !== home && ctx.measureText(b.label).width + 4 > (Math.max(...xs) - Math.min(...xs)) * unit) continue;
+    ctx.strokeStyle = b === home ? '#fff' : 'rgba(23,61,70,.75)'; ctx.fillStyle = b === home ? '#b95f25' : '#fff';
+    ctx.strokeText(b.label, c.x, c.y - 13); ctx.fillText(b.label, c.x, c.y - 13);
+  }
   polygon(rectangle(0,0,room.width,room.depth).map(p=>add(rotate(p,room.rotation),room.center)), '#173d46', '#fff');
   const p = xy(position), end = xy(add(position, scale(direction(bearing), 8)));
   ctx.strokeStyle='#ef873c';ctx.lineWidth=4;ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(end.x,end.y);ctx.stroke();
   ctx.fillStyle='#ef873c';ctx.beginPath();ctx.arc(p.x,p.y,5,0,Math.PI*2);ctx.fill();
   ctx.save();ctx.translate(end.x,end.y);ctx.rotate(rad(bearing));ctx.beginPath();ctx.moveTo(0,-7);ctx.lineTo(6,6);ctx.lineTo(-6,6);ctx.closePath();ctx.fill();ctx.restore();
+  const wind = currentWind();
+  if (wind.top) { // 주풍: 바람이 불어오는 쪽에서 방을 향하는 파란 화살표
+    const from = direction(wind.top.k * 22.5), tail = xy(add(room.center, scale(from, extent * .62 / mapZoom + 6))), head = xy(add(room.center, scale(from, 9)));
+    const ang = Math.atan2(head.y - tail.y, head.x - tail.x);
+    ctx.strokeStyle = 'rgba(47,127,168,.85)'; ctx.fillStyle = 'rgba(47,127,168,.85)'; ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.moveTo(tail.x, tail.y); ctx.lineTo(head.x - Math.cos(ang) * 10, head.y - Math.sin(ang) * 10); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(head.x, head.y); ctx.lineTo(head.x - Math.cos(ang - .45) * 16, head.y - Math.sin(ang - .45) * 16); ctx.lineTo(head.x - Math.cos(ang + .45) * 16, head.y - Math.sin(ang + .45) * 16); ctx.closePath(); ctx.fill();
+    const text = `${wind.label} 주풍 ${SECTOR_NAMES[wind.top.k]}풍 ${Math.round(wind.top.freq * 100)}% · ${wind.top.speed.toFixed(1)}m/s`;
+    ctx.font = 'bold 12px sans-serif'; ctx.textAlign = 'center'; ctx.lineWidth = 3; ctx.strokeStyle = '#fff';
+    const lx = Math.min(width - 90, Math.max(90, tail.x)), ly = Math.min(height - 10, Math.max(16, tail.y + (from.y > 0 ? -12 : 18)));
+    ctx.strokeText(text, lx, ly); ctx.fillStyle = '#245f80'; ctx.fillText(text, lx, ly);
+  }
   if (sun.altitude > 0) { const s = xy(add(room.center,scale(direction(sun.azimuth),Math.min(31,extent*.8)))); ctx.fillStyle='#e8aa43';ctx.beginPath();ctx.arc(s.x,s.y,8,0,Math.PI*2);ctx.fill(); }
 }
 
-function drawView(list, bearing, position, floor, camera) {
-  const { ctx, width, height } = canvas('view');
-  const horizon = height * .55, focal = width * .9, eye = (floor - 1) * 2.8 + 1.5;
-  const sky = ctx.createLinearGradient(0,0,0,horizon);sky.addColorStop(0,'#aed2df');sky.addColorStop(1,'#eef3ec');ctx.fillStyle=sky;ctx.fillRect(0,0,width,horizon);
-  ctx.fillStyle='#9db0a4';ctx.fillRect(0,horizon,width,height-horizon);
-  const dir=direction(bearing + camera), right={x:dir.y,y:-dir.x};
-  const project=(p,z)=>{const d={x:p.x-position.x,y:p.y-position.y},forward=d.x*dir.x+d.y*dir.y,lateral=d.x*right.x+d.y*right.y;if(forward<.5)return null;return {x:width/2+lateral/forward*focal,y:horizon-(z-eye)/forward*focal,d:forward};};
-  const sorted=[...list].sort((a,b)=>{const center=v=>v.footprint.reduce((s,p)=>s+Math.hypot(p.x-position.x,p.y-position.y),0)/v.footprint.length;return center(b)-center(a)});
-  for(const b of sorted){
-    const pts=b.footprint.map(p=>({bottom:project(p,0),top:project(p,b.height ?? 3)}));
-    for(let i=0;i<pts.length;i++){
-      const a=pts[i],next=pts[(i+1)%pts.length];if(!a.top||!next.top)continue;
-      ctx.beginPath();ctx.moveTo(a.bottom.x,a.bottom.y);ctx.lineTo(next.bottom.x,next.bottom.y);ctx.lineTo(next.top.x,next.top.y);ctx.lineTo(a.top.x,a.top.y);ctx.closePath();ctx.fillStyle=b.color;ctx.fill();ctx.strokeStyle='#e2edec';ctx.lineWidth=1;ctx.stroke();
+// 05 · 방 평면도(방 기준 좌표, 남쪽 벽이 아래). 창문을 추가·드래그하고 현재 시간에 바닥에 드는 햇빛을 그린다.
+const STRIPS = 8; // ponytail: 창문을 폭 방향 8조각으로 나눠 조각마다 차폐를 본다. 더 촘촘한 그림자가 필요하면 늘린다.
+let roomTransform = null, dragWindow = null;
+const roomLocal = (w, along) => windowPosition({ ...room, center: { x: 0, y: 0 }, rotation: 0 }, w.wall, w.offset + along);
+// 창문을 폭 방향으로 나눈 조각 중 지금 해가 드는 조각들(방 기준 좌표의 양 끝 a, b).
+function litStrips(windows, list, sun, floor) {
+  const strips = [];
+  if (sun.altitude <= 0) return strips;
+  windows.forEach((win, index) => {
+    const strip = win.width / STRIPS;
+    for (let i = 0; i < STRIPS; i++) {
+      const mid = -win.width / 2 + strip * (i + .5);
+      if (directSunAt({ room, wall: win.wall, offset: win.offset + mid, sun, buildings: list, floor, sill: win.sill, windowHeight: win.height, terrain }).possible === true)
+        strips.push({ win, index, a: roomLocal(win, mid - strip / 2), b: roomLocal(win, mid + strip / 2) });
     }
-    const top=pts.map(p=>p.top);if(top.every(Boolean)){ctx.beginPath();top.forEach((p,i)=>i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y));ctx.closePath();ctx.fillStyle='#d3ddcf';ctx.fill();ctx.stroke();}
-  }
-  // This decorative frame does not enter the ray calculation.
-  ctx.fillStyle='#173d46';const frame=Math.max(12,width*.055);ctx.fillRect(0,0,width,frame);ctx.fillRect(0,height-frame,width,frame);ctx.fillRect(0,0,frame,height);ctx.fillRect(width-frame,0,frame,height);
-  ctx.fillStyle='#fff';ctx.font='bold 12px sans-serif';ctx.fillText('실내 창문 시점 · 좌우/높이 개략 비교',frame+12,frame+22);
+  });
+  return strips;
 }
+// 3D 방 시점: 방 밖 위에서 내려다보며, 카메라 쪽 벽은 점선으로만 그려 안이 보이게 한다(인형집 단면).
+const ROOM_HEIGHT = 2.8;
+// 3D 방 카메라. inside: 방 안 눈높이(1.5m)에서 둘러보기 — 창문 구멍으로 실제 주변 건물이 보인다. 아니면 방 밖 위에서 내려다보는 인형집 단면.
+const roomCam = { inside: true, yaw: 200, pitch: 40, dist: 12, pos: null, look: 0, lookPitch: 5 };
+let lastRoom = null, room3dCamera = null;
+function aimInside() {
+  const w = fitWindow(current()), c = roomLocal(w, 0), n = direction(WALLS[w.wall]);
+  const back = Math.min(2.5, (w.wall === 'north' || w.wall === 'south' ? room.depth : room.width) - .4);
+  roomCam.pos = { x: c.x - n.x * back, y: c.y - n.y * back }; roomCam.look = WALLS[w.wall]; roomCam.lookPitch = 5;
+}
+function drawRoom3d() {
+  if (!lastRoom) return;
+  const { windows, strips, sun, list, floor } = lastRoom;
+  const { ctx, width, height } = canvas('room3d');
+  const W = room.width / 2, D = room.depth / 2, H = ROOM_HEIGHT, inside = roomCam.inside;
+  if (inside && !roomCam.pos) aimInside();
+  let eye, f;
+  if (inside) {
+    const y = rad(roomCam.look), p = rad(roomCam.lookPitch);
+    eye = { x: roomCam.pos.x, y: roomCam.pos.y, z: 1.5 };
+    f = { x: Math.sin(y) * Math.cos(p), y: Math.cos(y) * Math.cos(p), z: Math.sin(p) };
+  } else {
+    const yaw = rad(roomCam.yaw), pitch = rad(roomCam.pitch);
+    eye = { x: roomCam.dist * Math.sin(yaw) * Math.cos(pitch), y: roomCam.dist * Math.cos(yaw) * Math.cos(pitch), z: 1 + roomCam.dist * Math.sin(pitch) };
+    const len = Math.hypot(eye.x, eye.y, eye.z - 1); f = { x: -eye.x / len, y: -eye.y / len, z: (1 - eye.z) / len };
+  }
+  const rl = Math.hypot(f.y, f.x), r = { x: f.y / rl, y: -f.x / rl, z: 0 }, u = { x: r.y * f.z - r.z * f.y, y: r.z * f.x - r.x * f.z, z: r.x * f.y - r.y * f.x };
+  const focal = inside ? width * .5 : Math.min(width, height) * 1.25, dot3 = (a, b) => a.x * b.x + a.y * b.y + a.z * b.z;
+  const toCam = p => { const d = { x: p.x - eye.x, y: p.y - eye.y, z: p.z - eye.z }; return { x: dot3(d, r), y: dot3(d, u), z: dot3(d, f) }; };
+  // 카메라 앞(z > NEAR)만 남기도록 다각형을 잘라 화면 좌표로 바꾼다. 방 안 시점에서는 벽이 카메라 뒤로 이어지므로 필요하다.
+  const NEAR = .05;
+  const screen = pts => {
+    const cam = pts.map(toCam), out = [];
+    cam.forEach((a, i) => {
+      const b = cam[(i + 1) % cam.length];
+      if (a.z > NEAR) out.push(a);
+      if (cam.length > 1 && (a.z > NEAR) !== (b.z > NEAR)) { const t = (NEAR - a.z) / (b.z - a.z); out.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: NEAR }); }
+    });
+    return out.map(c => ({ x: width / 2 + c.x / c.z * focal, y: height / 2 - c.y / c.z * focal }));
+  };
+  const path = (pts, begin = true) => { if (begin) ctx.beginPath(); const s = screen(pts); s.forEach((q, i) => i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)); if (s.length) ctx.closePath(); };
+  const quad = (win, a, b) => [{ ...a, z: win.sill }, { ...b, z: win.sill }, { ...b, z: win.sill + win.height }, { ...a, z: win.sill + win.height }];
+  const winEnds = win => [roomLocal(win, -win.width / 2), roomLocal(win, win.width / 2)];
+  const az = rad(sun.azimuth - room.rotation), el = rad(sun.altitude);
+  const light = { x: -Math.sin(az) * Math.cos(el), y: -Math.cos(az) * Math.cos(el), z: -Math.sin(el) };
+  const sunDot = () => { if (sun.altitude <= 0) return; const [s] = screen([{ x: eye.x - light.x * 500, y: eye.y - light.y * 500, z: eye.z - light.z * 500 }]); if (s) { ctx.fillStyle = '#f1b544'; ctx.beginPath(); ctx.arc(s.x, s.y, inside ? 16 : 9, 0, Math.PI * 2); ctx.fill(); } };
+  // 밤(dl → 0)이면 하늘·땅·외벽을 어둡게 하고 창 일부에 불을 켠다. 실내는 조명을 켠 것으로 보고 조금만 어둡게.
+  const dl = daylight(sun);
+  const sky = ctx.createLinearGradient(0, 0, 0, height); sky.addColorStop(0, mixHex('#0b1526', '#aed2df', dl)); sky.addColorStop(1, mixHex(dl > 0 && dl < 1 ? '#c98a6b' : '#22324a', '#eef3ec', dl)); ctx.fillStyle = sky; ctx.fillRect(0, 0, width, height);
+  if (dl < .5) { ctx.fillStyle = `rgba(255,255,255,${(.5 - dl) * 1.4})`; for (let i = 0; i < 60; i++) { const x = (i * 197.3) % width, y = (i * 83.7) % (height * .55); ctx.fillRect(x, y, 1.3, 1.3); } } // 별
+  if (inside) {
+    // 창밖: 땅과 주변 건물(실제 좌표를 방 기준으로 변환, 땅은 내 층 바닥보다 (층-1)×2.8m 아래). 먼 건물부터 그린다.
+    const base = (floor - 1) * H;
+    sunDot();
+    path([{ x: -3000, y: -3000, z: -base }, { x: 3000, y: -3000, z: -base }, { x: 3000, y: 3000, z: -base }, { x: -3000, y: 3000, z: -base }]); ctx.fillStyle = mixHex('#1f2a28', '#9db0a4', dl); ctx.fill();
+    const local = p => rotate({ x: p.x - room.center.x, y: p.y - room.center.y }, -room.rotation);
+    const blocks = list.map(b => ({ b, pts: b.footprint.map(local) })).map(o => ({ ...o, d: o.pts.reduce((s, p) => s + Math.hypot(p.x - eye.x, p.y - eye.y), 0) / o.pts.length })).sort((a, b) => b.d - a.d);
+    // 외벽: 건물별 고정 색 + 해 쪽 면은 밝게, 반대쪽은 어둡게. 400m 이내는 층 띠, 250m 이내는 층마다 창(80m 이내는 창틀까지)을 그린다.
+    // ponytail: 실제 외관 사진·재질 자료가 아니라 그럴듯한 표현일 뿐이다.
+    const tint = (hex, k) => { const n = parseInt(hex.slice(1), 16); return `rgb(${[16, 8, 0].map(s => Math.min(255, Math.round(((n >> s) & 255) * k))).join(',')})`; };
+    const sunSide = sun.altitude > 0 ? { x: -light.x / Math.cos(el), y: -light.y / Math.cos(el) } : null;
+    ctx.lineWidth = 1;
+    for (const { b, pts } of blocks) {
+      // 땅은 평면으로 그리므로, 지반이 높은 건물은 외벽을 평면 땅까지 내려 떠 보이지 않게 한다.
+      const foot = (b.base || 0) - base, low = Math.min(foot, -base), top = (b.height ?? 3) + foot, facade = b.height === null ? '#c9c3b6' : facadeColor(b.id);
+      const area = pts.reduce((sum, p, i) => { const q = pts[(i + 1) % pts.length]; return sum + p.x * q.y - q.x * p.y; }, 0);
+      const floors = b.height === null ? 0 : Math.min(50, Math.round(b.height / 2.8));
+      pts.forEach((p, i) => {
+        const q = pts[(i + 1) % pts.length], len = Math.hypot(q.x - p.x, q.y - p.y); if (len < .1) return;
+        const n = area > 0 ? { x: (q.y - p.y) / len, y: -(q.x - p.x) / len } : { x: -(q.y - p.y) / len, y: (q.x - p.x) / len };
+        const mid = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
+        if (n.x * (mid.x - eye.x) + n.y * (mid.y - eye.y) >= 0) return; // 뒷면
+        const k = (sunSide ? .68 + .32 * Math.max(0, n.x * sunSide.x + n.y * sunSide.y) : .62) * (.3 + .7 * dl);
+        path([{ ...p, z: low }, { ...q, z: low }, { ...q, z: top }, { ...p, z: top }]);
+        ctx.fillStyle = tint(facade, k); ctx.fill(); ctx.strokeStyle = tint(facade, k * .8); ctx.stroke();
+        const dist = Math.hypot(mid.x - eye.x, mid.y - eye.y);
+        if (!floors || dist > 400) return;
+        const at = t => ({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t });
+        // 층 사이 띠(슬래브): 400m 이내 모든 건물
+        ctx.beginPath();
+        for (let fl = 1; fl < floors; fl++) { const z = fl * 2.8 + foot; path([{ ...p, z }, { ...q, z }, { ...q, z: z + .25 }, { ...p, z: z + .25 }], false); }
+        ctx.fillStyle = tint(facade, k * .82); ctx.fill();
+        // 창: 250m 이내. 고층은 3m 간격 1.6m 폭, 저층 주택(12m 미만)은 5m 간격 1.2m 폭. 유리는 하늘 반사·어두운 실내·커튼 세 가지 톤을 건물·층·칸으로 고정 배정.
+        const low3 = b.height < 12, step = low3 ? 5 : 3, half = low3 ? .6 : .8, cols = Math.floor(len / step);
+        if (!cols || dist > 250) return;
+        const tones = [[], [], []];
+        let seed = 0; for (const ch of String(b.id)) seed = (seed * 31 + ch.charCodeAt(0)) >>> 0;
+        for (let fl = 0; fl < floors; fl++) for (let c = 0; c < cols; c++) {
+          const t0 = ((c + .5) * len / cols - half) / len, t1 = ((c + .5) * len / cols + half) / len, z0 = fl * 2.8 + .8 + foot, z1 = z0 + 1.4;
+          tones[((seed + fl * 7 + c * 13 + i * 5) >>> 0) % 7 < 4 ? 0 : (seed + fl * 3 + c) % 5 ? 1 : 2].push([{ ...at(t0), z: z0 }, { ...at(t1), z: z0 }, { ...at(t1), z: z1 }, { ...at(t0), z: z1 }]);
+        }
+        // 밤: 하늘 반사 창은 어둡게, 커튼 창(약 1/7)은 불 켠 창(따뜻한 노랑)으로
+        [mixHex('#16202b', '#7f9db0', dl), '#3f5463', mixHex('#f4c96b', '#c9c1ad', dl)].forEach((glass, j) => {
+          if (!tones[j].length) return;
+          ctx.beginPath(); for (const w of tones[j]) path(w, false);
+          ctx.fillStyle = j === 2 && dl < .5 ? glass : tint(glass, .75 + k * .35); ctx.fill();
+          if (dist < 80) { ctx.strokeStyle = tint(facade, k * .7); ctx.stroke(); } // 가까우면 창틀
+        });
+      });
+      // 옥상: 테두리 없이 면만. 눈높이보다 높은 옥상은 아래에서 보이지 않으므로 그리지 않는다(그리면 외벽을 덮는 회색 면이 생긴다).
+      if (eye.z > top) { path(pts.map(p => ({ ...p, z: top }))); ctx.fillStyle = mixHex('#2a2d30', '#a9aba5', dl); ctx.fill(); }
+    }
+  }
+  const surfaces = [
+    { axis: 'z', value: 0, fill: '#cdb393', pts: [{ x: -W, y: -D, z: 0 }, { x: W, y: -D, z: 0 }, { x: W, y: D, z: 0 }, { x: -W, y: D, z: 0 }] },
+    ...(inside ? [{ axis: 'z', value: H, fill: '#f7f3ec', pts: [{ x: -W, y: -D, z: H }, { x: W, y: -D, z: H }, { x: W, y: D, z: H }, { x: -W, y: D, z: H }] }] : []),
+    { wall: 'north', axis: 'y', value: D, half: D, n: { x: 0, y: 1 }, pts: [{ x: -W, y: D, z: 0 }, { x: W, y: D, z: 0 }, { x: W, y: D, z: H }, { x: -W, y: D, z: H }] },
+    { wall: 'south', axis: 'y', value: -D, half: D, n: { x: 0, y: -1 }, pts: [{ x: -W, y: -D, z: 0 }, { x: W, y: -D, z: 0 }, { x: W, y: -D, z: H }, { x: -W, y: -D, z: H }] },
+    { wall: 'east', axis: 'x', value: W, half: W, n: { x: 1, y: 0 }, pts: [{ x: W, y: -D, z: 0 }, { x: W, y: D, z: 0 }, { x: W, y: D, z: H }, { x: W, y: -D, z: H }] },
+    { wall: 'west', axis: 'x', value: -W, half: W, n: { x: -1, y: 0 }, pts: [{ x: -W, y: -D, z: 0 }, { x: -W, y: D, z: 0 }, { x: -W, y: D, z: H }, { x: -W, y: -D, z: H }] }
+  ];
+  const near = s => !inside && s.wall && s.n.x * eye.x + s.n.y * eye.y > s.half;
+  room3dCamera = { eye, f, r, u, focal, width, height, walls: surfaces.filter(s => s.wall && !near(s)) };
+  // 벽은 창문 자리를 구멍(evenodd)으로 비워 창밖이 보이게 한다.
+  const holed = s => { path(s.pts); for (const win of windows) if (win.wall === s.wall) { const [a, b] = winEnds(win); path(quad(win, a, b), false); } };
+  for (const s of surfaces.filter(s => !near(s))) {
+    holed(s); ctx.fillStyle = mixHex('#8a7a66', s.fill ?? '#efe9de', .55 + .45 * dl); ctx.fill('evenodd');
+    path(s.pts); ctx.strokeStyle = '#c8bca8'; ctx.lineWidth = 1; ctx.stroke();
+    ctx.save(); holed(s); ctx.clip('evenodd'); ctx.beginPath();
+    for (const st of strips) { if (st.win.wall === s.wall) continue; const hit = projectAlong(quad(st.win, st.a, st.b), light, s.axis, s.value); if (hit) path(hit, false); }
+    ctx.fillStyle = 'rgba(255,190,70,.7)'; ctx.fill(); ctx.restore();
+  }
+  // 빛줄기: 창문 조각의 윗변·아랫변에서 처음 닿는 바닥/벽까지 옅게 칠한다.
+  ctx.beginPath();
+  for (const st of strips) for (const z of [st.win.sill, st.win.sill + st.win.height]) {
+    const a = { ...st.a, z }, b = { ...st.b, z };
+    path([a, b, exitPoint(b, light, W, D), exitPoint(a, light, W, D)], false);
+  }
+  ctx.fillStyle = 'rgba(255,214,120,.28)'; ctx.fill();
+  windows.forEach((win, i) => {
+    const s = surfaces.find(s => s.wall === win.wall); if (near(s)) return;
+    const [a, b] = winEnds(win); path(quad(win, a, b)); ctx.strokeStyle = i === settings.selectedWindow ? '#e4783d' : '#173d46'; ctx.lineWidth = 3; ctx.stroke();
+  });
+  // 주풍이 창으로 들어오고(바람 받는 창) 나가는(반대쪽 창) 방향. 창 정면과 80° 넘게 비껴가면 그리지 않는다.
+  const wind = currentWind();
+  setupFlow(windows, list, floor);
+  if (wind.top && REDUCE_MOTION) {
+    const from = direction(wind.top.k * 22.5 - room.rotation);
+    const arrow = (a, b) => {
+      const [p] = screen([a]), [q] = screen([b]); if (!p || !q) return;
+      const ang = Math.atan2(q.y - p.y, q.x - p.x);
+      ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(q.x, q.y); ctx.lineTo(q.x - Math.cos(ang - .5) * 13, q.y - Math.sin(ang - .5) * 13); ctx.lineTo(q.x - Math.cos(ang + .5) * 13, q.y - Math.sin(ang + .5) * 13); ctx.closePath(); ctx.fill();
+    };
+    ctx.strokeStyle = 'rgba(47,127,168,.9)'; ctx.fillStyle = 'rgba(47,127,168,.9)'; ctx.lineWidth = 3;
+    for (const win of windows) {
+      const n = direction(WALLS[win.wall]), cos = n.x * from.x + n.y * from.y;
+      if (Math.abs(cos) < .17) continue;
+      const c = roomLocal(win, 0), z = win.sill + win.height / 2, at = k => ({ x: c.x + from.x * k, y: c.y + from.y * k, z });
+      for (const dz of [-.25, .25]) { const shift = p => ({ ...p, z: p.z + dz * win.height }); cos > 0 ? arrow(shift(at(2.4)), shift(at(-1.6))) : arrow(shift(at(1.6)), shift(at(-2.4))); }
+    }
+  }
+  if (!inside) {
+    ctx.setLineDash([5, 5]); ctx.strokeStyle = '#173d4688'; ctx.lineWidth = 1.5;
+    for (const s of surfaces.filter(near)) {
+      path(s.pts); ctx.stroke();
+      windows.forEach((win, i) => { if (win.wall !== s.wall) return; const [a, b] = winEnds(win); path(quad(win, a, b)); ctx.strokeStyle = i === settings.selectedWindow ? '#e4783d' : '#173d4688'; ctx.stroke(); });
+    }
+    ctx.setLineDash([]);
+    sunDot();
+  }
+  ctx.fillStyle = '#173d46'; ctx.font = 'bold 12px sans-serif'; ctx.textAlign = 'left';
+  (inside ? ['방 안 시점 · 드래그/←→/Shift+휠: 제자리에서 고개 돌리기 · 휠/↑↓: 앞뒤', '벽 클릭: 창문 추가 · 창문 드래그: 이동'] : ['위에서 보기 · 안쪽 벽 클릭: 창문 추가 · 창문 드래그: 이동', '빈 곳 드래그: 회전 · 휠: 확대']).forEach((text, i) => ctx.fillText(text, 12, 20 + 15 * i));
+  if (flowNote) { ctx.fillStyle = '#245f80'; `${REDUCE_MOTION ? '파란 화살표' : '바람 줄기'}: ${flowNote}`.split('\n').forEach((text, i) => ctx.fillText(text, 12, 53 + 16 * i)); }
+}
+// 바람 줄기 애니메이션: 3D 방 위에 겹친 캔버스(#room3dWind)에 그린다. 방 장면은 다시 그리지 않고 room3dCamera 투영만 쓴다.
+// 고정 바람길(유선)을 옅게 깔고, 그 위로 꼬리가 긴 줄기가 흐른다. 창밖 부분은 창 구멍 안에서만 보이게 잘라 낸다.
+// 바람길 수는 창마다 (cos × 바람 그늘 계수)에 비례, 속도는 창 높이 풍속(바깥) · 그 40%(방 안, 경험적 실내 감속).
+const REDUCE_MOTION = matchMedia('(prefers-reduced-motion: reduce)').matches;
+let flow = null, flowKey = '', flowFrame = 0, flowLast = 0, flowVisible = true, flowNote = '';
+function setupFlow(windows, list, floor) {
+  const wind = currentWind();
+  const key = JSON.stringify([windows, wind.top?.k, wind.top?.speed, floor, room.rotation, homeId, list.length]);
+  if (key === flowKey) return startFlow();
+  flowKey = key; flow = null; flowNote = '';
+  if (!wind.top) return startFlow();
+  const k = wind.top.k, from = direction(k * 22.5 - room.rotation), name = `${wind.label} 주풍 ${SECTOR_NAMES[k]}풍(${Math.round(wind.top.freq * 100)}%)`;
+  const wins = windows.map(w => ({ ...w, center: roomLocal(w, 0) }));
+  const results = windows.map(w => windowWind({ room, win: w, floor, season: wind.season, buildings: list }));
+  const outside = results.map(r => windAtHeight(wind.top.speed, r.height));
+  const speeds = results.map((r, i) => r.sectors[k].cos > 0 ? outside[i] * r.sectors[k].factor : 0);
+  const setup = flowSetup(wins, from, speeds), half = { W: room.width / 2, D: room.depth / 2, H: ROOM_HEIGHT };
+  const fast = Math.max(0, ...speeds);
+  // 바람을 등진 창(바람이 창 정면에서 80° 넘게 뒤쪽에서 옴)은 창밖 흐름도 그리지 않는다. 그리면 집에서 바람을 내보내는 것처럼 보인다.
+  const leeward = w => { const n = direction(WALLS[w.wall]); return n.x * from.x + n.y * from.y < -.17; };
+  flowNote = !setup.inlets.length ? `${name}\n${wins.every(leeward) ? '창들이 모두 바람을 등지고 있어 바람이 직접 들어오지 않습니다' : '창들이 바람을 등지거나 비껴 있어 직접 들어오지 않습니다 · 옆으로 스치는 흐름만 표시'}`
+    : `${name}\n창 높이 ${fast.toFixed(1)}m/s → 방 안 약 ${(fast * .4).toFixed(1)}m/s · ${setup.outlets.length ? '맞은편 창으로 빠지는 맞통풍' : '반대쪽 창이 없어 같은 창으로 드나드는 한쪽 환기'}`;
+  if (REDUCE_MOTION) return startFlow();
+  const openings = wins.map(w => { const a = roomLocal(w, -w.width / 2), b = roomLocal(w, w.width / 2); return [{ ...a, z: w.sill }, { ...b, z: w.sill }, { ...b, z: w.sill + w.height }, { ...a, z: w.sill + w.height }]; });
+  const lines = streamlines(wins, setup, from, half, inlet => Math.max(4, Math.min(12, Math.round(3 + 9 * inlet.cos * inlet.speed / Math.max(fast, .1)))))
+    .map(line => {
+      const pts = [...line.before, ...line.inside.slice(1), ...line.after.slice(1)], lens = lengths(pts);
+      return { pts, lens, len: lens.at(-1), sIn: lengths(line.before).at(-1), sOut: lens.at(-1) - lengths(line.after).at(-1), v: line.inlet.speed };
+    });
+  const inletSet = new Set(setup.inlets.map(x => x.i));
+  for (const [i, w] of wins.entries()) if (!inletSet.has(i) && !leeward(w)) for (const pts of passBy(w, from)) {
+    const lens = lengths(pts);
+    lines.push({ pts, lens, len: lens.at(-1), sIn: Infinity, sOut: Infinity, v: Math.max(.6, outside[i] * .6) }); // 바람 그늘 쪽은 약하게
+  }
+  flow = { lines, openings, comets: lines.flatMap((line, n) => [0, 1, 2].map(c => ({ line, s: (c / 3 + seeded(n + 7)() / 3) * line.len, phase: n * 1.7 + c }))) };
+  startFlow();
+}
+function startFlow() {
+  if (!flow) { cancelAnimationFrame(flowFrame); flowFrame = 0; const el = $('room3dWind'); el.getContext('2d').clearRect(0, 0, el.width, el.height); return; }
+  if (!flowFrame && flowVisible && !document.hidden) { flowLast = 0; flowFrame = requestAnimationFrame(flowTick); }
+}
+function flowTick(now) {
+  flowFrame = 0;
+  const c = room3dCamera; if (!flow || !c || !flowVisible || document.hidden) return;
+  const el = $('room3dWind'), ratio = window.devicePixelRatio || 1;
+  if (el.width !== Math.round(c.width * ratio) || el.height !== Math.round(c.height * ratio)) { el.width = Math.round(c.width * ratio); el.height = Math.round(c.height * ratio); }
+  const ctx = el.getContext('2d'); ctx.setTransform(ratio, 0, 0, ratio, 0, 0); ctx.clearRect(0, 0, c.width, c.height);
+  const dt = flowLast ? Math.min(.05, (now - flowLast) / 1000) : 0, t = now / 1000; flowLast = now;
+  const project = p => {
+    const d = { x: p.x - c.eye.x, y: p.y - c.eye.y, z: p.z - c.eye.z }, z = d.x * c.f.x + d.y * c.f.y + d.z * c.f.z;
+    return z < .05 ? null : { x: c.width / 2 + (d.x * c.r.x + d.y * c.r.y) / z * c.focal, y: c.height / 2 - (d.x * c.u.x + d.y * c.u.y + d.z * c.u.z) / z * c.focal };
+  };
+  const isOut = (line, s) => s < line.sIn || s > line.sOut;
+  // 구간 [a, b]에서 바깥(outside=true) 또는 방 안 부분만 이어 그린다. style(k): k = 0(꼬리 끝)~1(머리)
+  const stroke = (line, a, b, outside, steps, style) => {
+    let prev = null;
+    for (let j = 0; j <= steps; j++) {
+      const s = a + (b - a) * j / steps;
+      const q = s >= 0 && s <= line.len && isOut(line, s) === outside ? project(pointAt(line.pts, line.lens, s)) : null;
+      if (q && prev) { const [w, color] = style(j / steps); ctx.beginPath(); ctx.moveTo(prev.x, prev.y); ctx.lineTo(q.x, q.y); ctx.lineWidth = w; ctx.strokeStyle = color; ctx.stroke(); }
+      prev = q;
+    }
+  };
+  for (const comet of flow.comets) {
+    const line = comet.line, gust = 1 + .25 * Math.sin(t * .8 + comet.phase) + .1 * Math.sin(t * 2.6 + comet.phase * 2);
+    comet.s += line.v * (isOut(line, comet.s) ? 1 : .4) * gust * dt;
+    if (comet.s > line.len + 1) comet.s = -.2;
+  }
+  ctx.lineCap = 'round';
+  const pass = outside => {
+    for (const line of flow.lines) stroke(line, 0, line.len, outside, 24, () => [1.4, 'rgba(40,120,170,.22)']); // 바람길
+    for (const comet of flow.comets) {
+      stroke(comet.line, comet.s - 1.1, comet.s, outside, 12, k => [2.5 + 3 * k, `rgba(20,90,140,${(.1 + .45 * k).toFixed(2)})`]); // 진한 테두리(밝은 바닥·하늘 위에서도 보이게)
+      stroke(comet.line, comet.s - 1.1, comet.s, outside, 12, k => [.8 + 2 * k, `rgba(${Math.round(90 + 150 * k)},${Math.round(170 + 80 * k)},255,${(.2 + .8 * k).toFixed(2)})`]);
+    }
+  };
+  ctx.save(); ctx.beginPath();
+  for (const quad of flow.openings) { const s = quad.map(project); if (s.every(Boolean)) s.forEach((q, j) => j ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)), ctx.closePath(); }
+  ctx.clip(); pass(true); ctx.restore(); // 창밖: 창 구멍 안에서만
+  pass(false); // 방 안
+  flowFrame = requestAnimationFrame(flowTick);
+}
+new IntersectionObserver(entries => { flowVisible = entries[0].isIntersecting; startFlow(); }).observe($('room3d'));
+document.addEventListener('visibilitychange', startFlow);
+// 화면 점에서 쏜 시선이 처음 닿는 안쪽(실선) 벽과 그 위치. offset = 벽을 따라간 거리, z = 바닥에서 높이.
+const snap = v => Math.round(v * 20) / 20; // 5cm 단위
+function pick3d(event) {
+  const c = room3dCamera; if (!c) return null;
+  const sx = (event.offsetX - c.width / 2) / c.focal, sy = -(event.offsetY - c.height / 2) / c.focal;
+  const d = { x: c.f.x + c.r.x * sx + c.u.x * sy, y: c.f.y + c.r.y * sx + c.u.y * sy, z: c.f.z + c.r.z * sx + c.u.z * sy };
+  let best = null;
+  for (const s of c.walls) {
+    const t = (s.value - c.eye[s.axis]) / d[s.axis];
+    if (!(t > 0) || (best && best.t < t)) continue;
+    const p = { x: c.eye.x + d.x * t, y: c.eye.y + d.y * t, z: c.eye.z + d.z * t }, along = s.axis === 'y' ? p.x : p.y;
+    if (Math.abs(along) > (s.axis === 'y' ? room.width : room.depth) / 2 || p.z < 0 || p.z > ROOM_HEIGHT) continue;
+    best = { t, wall: s.wall, offset: along, z: p.z };
+  }
+  return best;
+}
+const room3d = $('room3d');
+let room3dDrag = null;
+// 방 안 시점 걷기: forward = 보는 방향(m), side = 오른쪽(m). 벽 안쪽 0.2m까지.
+function moveInside(forward, side) {
+  const d = direction(roomCam.look), r = direction(roomCam.look + 90);
+  roomCam.pos = { x: Math.max(-room.width / 2 + .2, Math.min(room.width / 2 - .2, roomCam.pos.x + d.x * forward + r.x * side)), y: Math.max(-room.depth / 2 + .2, Math.min(room.depth / 2 - .2, roomCam.pos.y + d.y * forward + r.y * side)) };
+}
+room3d.addEventListener('contextmenu', event => event.preventDefault());
+room3d.addEventListener('keydown', event => {
+  if (!roomCam.inside) return;
+  // ↑↓ = 앞뒤 걷기, ←→ = 제자리에서 고개 돌리기(5°)
+  const step = { ArrowUp: [.3, 0], KeyW: [.3, 0], ArrowDown: [-.3, 0], KeyS: [-.3, 0], ArrowLeft: [0, -5], KeyA: [0, -5], ArrowRight: [0, 5], KeyD: [0, 5] }[event.code];
+  if (!step) return;
+  event.preventDefault(); if (step[1]) roomCam.look += step[1]; else moveInside(step[0], 0); drawRoom3d();
+});
+room3d.addEventListener('pointerdown', event => {
+  // 우클릭 드래그 = 시야만 돌리기(창문 추가·이동 안 함). 창문 조작은 왼쪽 버튼(터치·펜 포함)만
+  if (event.button === 2) { room3dDrag = { x: event.clientX, y: event.clientY, moved: false, wallHit: null }; room3d.setPointerCapture(event.pointerId); return; }
+  if (event.button !== 0) return;
+  const hit = pick3d(event);
+  const index = hit ? settings.windows.findIndex(w => w.wall === hit.wall && Math.abs(w.offset - hit.offset) <= w.width / 2 + .1 && hit.z >= w.sill - .1 && hit.z <= w.sill + w.height + .1) : -1;
+  room3d.focus({ preventScroll: true });
+  room3dDrag = { x: event.clientX, y: event.clientY, moved: false, wallHit: index < 0 ? hit : null };
+  if (index >= 0) { const w = settings.windows[index]; room3dDrag.window = index; room3dDrag.grab = { offset: hit.offset - w.offset, z: hit.z - w.sill }; selectWindow(index); render(); }
+  room3d.setPointerCapture(event.pointerId);
+});
+room3d.addEventListener('pointermove', event => {
+  if (!room3dDrag) return;
+  if (Math.hypot(event.clientX - room3dDrag.x, event.clientY - room3dDrag.y) > 4) room3dDrag.moved = true;
+  if (room3dDrag.window !== undefined) {
+    const hit = pick3d(event), w = settings.windows[room3dDrag.window];
+    if (!hit) return;
+    Object.assign(w, fitWindow({ ...w, wall: hit.wall, offset: snap(hit.offset - room3dDrag.grab.offset), sill: snap(Math.min(hit.z - room3dDrag.grab.z, ROOM_HEIGHT - w.height)) }));
+    selectWindow(room3dDrag.window); render(); return;
+  }
+  if (!room3dDrag.moved) return;
+  const dx = event.clientX - room3dDrag.x, dy = event.clientY - room3dDrag.y;
+  if (roomCam.inside) { roomCam.look -= dx * .3; roomCam.lookPitch = Math.max(-45, Math.min(45, roomCam.lookPitch + dy * .3)); }
+  else { roomCam.yaw -= dx * .5; roomCam.pitch = Math.max(10, Math.min(85, roomCam.pitch + dy * .3)); }
+  Object.assign(room3dDrag, { x: event.clientX, y: event.clientY }); drawRoom3d();
+});
+room3d.addEventListener('pointerup', () => {
+  const hit = room3dDrag?.wallHit;
+  if (hit && !room3dDrag.moved) {
+    settings.windows.push(fitWindow({ wall: hit.wall, offset: snap(hit.offset), width: 1.8, height: 1.2, sill: snap(Math.min(hit.z - .6, ROOM_HEIGHT - 1.2)) }));
+    selectWindow(settings.windows.length - 1); render();
+  }
+  room3dDrag = null;
+});
+room3d.addEventListener('wheel', event => {
+  event.preventDefault();
+  if (roomCam.inside) {
+    // 세로 휠 = 앞뒤, 가로 휠(트랙패드 좌우)·Shift+휠 = 제자리에서 고개 돌리기
+    const sideways = event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY), amount = sideways ? (event.deltaX || event.deltaY) : event.deltaY;
+    if (amount) sideways ? (roomCam.look += amount > 0 ? 5 : -5) : moveInside(amount > 0 ? -.3 : .3, 0);
+  } else roomCam.dist = Math.max(6, Math.min(25, roomCam.dist * (event.deltaY > 0 ? 1.1 : 1 / 1.1)));
+  drawRoom3d();
+}, { passive: false });
+$('room3dMode').addEventListener('click', () => {
+  roomCam.inside = !roomCam.inside; if (roomCam.inside) aimInside();
+  $('room3dMode').textContent = roomCam.inside ? '위에서 보기' : '방 안에서 보기'; drawRoom3d();
+});
+$('aimWindow').addEventListener('click', () => { roomCam.inside = true; aimInside(); $('room3dMode').textContent = '위에서 보기'; drawRoom3d(); });
+function drawRoom(list, sun, floor) {
+  const { ctx, width, height } = canvas('room');
+  const unit = Math.min(width / (room.width + 3), height / (room.depth + 2));
+  roomTransform = { unit, width, height };
+  const xy = p => ({ x: width / 2 + p.x * unit, y: height / 2 - p.y * unit });
+  const tl = xy({ x: -room.width / 2, y: room.depth / 2 }), w = room.width * unit, h = room.depth * unit;
+  ctx.fillStyle = '#f5f5ee'; ctx.fillRect(0, 0, width, height);
+  ctx.fillStyle = '#e8e1d4'; ctx.fillRect(tl.x, tl.y, w, h);
+  const windows = settings.windows.map(fitWindow), strips = litStrips(windows, list, sun, floor);
+  const litWindows = new Set(strips.map(s => s.index)).size;
+  if (strips.length) {
+    ctx.save(); ctx.beginPath(); ctx.rect(tl.x, tl.y, w, h); ctx.clip(); ctx.beginPath();
+    for (const { win, a, b } of strips) {
+      floorPatch(a, b, win.sill, win.sill + win.height, sun.azimuth - room.rotation, sun.altitude)
+        .forEach((p, j) => { const q = xy(p); j ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); });
+      ctx.closePath();
+    }
+    ctx.fillStyle = 'rgba(244,184,72,.6)'; ctx.fill(); ctx.restore();
+  }
+  lastRoom = { windows, strips, sun, list, floor }; drawRoom3d();
+  ctx.strokeStyle = '#173d46'; ctx.lineWidth = 6; ctx.strokeRect(tl.x, tl.y, w, h);
+  windows.forEach((win, i) => {
+    const a = xy(roomLocal(win, -win.width / 2)), b = xy(roomLocal(win, win.width / 2));
+    ctx.strokeStyle = i === settings.selectedWindow ? '#e4783d' : '#8fc3d4'; ctx.lineWidth = 8; ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+  });
+  ctx.fillStyle = '#385058'; ctx.font = 'bold 11px sans-serif'; ctx.textAlign = 'center';
+  for (const [wall, p] of Object.entries({ north: { x: 0, y: room.depth / 2 + .5 }, south: { x: 0, y: -room.depth / 2 - .5 }, east: { x: room.width / 2 + .75, y: 0 }, west: { x: -room.width / 2 - .75, y: 0 } })) {
+    const q = xy(p); ctx.fillText(labelBearing(windowBearing(room, wall)), q.x, q.y + 4);
+  }
+  if (sun.altitude > 0) { const s = xy(scale(direction(sun.azimuth - room.rotation), room.depth / 2 + .9)); ctx.fillStyle = '#e8aa43'; ctx.beginPath(); ctx.arc(s.x, s.y, 7, 0, Math.PI * 2); ctx.fill(); }
+  const n = direction(-room.rotation), c = { x: width - 26, y: 30 };
+  ctx.strokeStyle = '#b95f25'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(c.x - n.x * 12, c.y + n.y * 12); ctx.lineTo(c.x + n.x * 12, c.y - n.y * 12); ctx.stroke();
+  ctx.fillStyle = '#b95f25'; ctx.fillText('N', c.x + n.x * 20, c.y - n.y * 20 + 4);
+  const sel = windows[settings.selectedWindow];
+  $('roomText').textContent = `창문 ${windows.length}개 · 선택: ${labelBearing(windowBearing(room, sel.wall))} 벽 폭 ${sel.width}m · 지금 햇빛이 드는 창문 ${sun.altitude > 0 ? litWindows : 0}개`;
+  $('deleteWindow').disabled = windows.length < 2;
+}
+function roomHit(event) {
+  const { unit, width, height } = roomTransform, p = { x: (event.offsetX - width / 2) / unit, y: -(event.offsetY - height / 2) / unit };
+  const d = { north: Math.abs(p.y - room.depth / 2), south: Math.abs(p.y + room.depth / 2), east: Math.abs(p.x - room.width / 2), west: Math.abs(p.x + room.width / 2) };
+  const wall = Object.keys(d).reduce((a, b) => d[a] <= d[b] ? a : b);
+  return { wall, distance: d[wall], offset: wall === 'north' || wall === 'south' ? p.x : p.y };
+}
+const roomCanvas = $('room');
+roomCanvas.addEventListener('contextmenu', event => event.preventDefault());
+roomCanvas.addEventListener('pointerdown', event => {
+  if (event.button !== 0) return; // 창문 추가·이동은 왼쪽 버튼(터치·펜 포함)만
+  if (!roomTransform) return;
+  const hit = roomHit(event);
+  if (hit.distance > .8) return;
+  let index = settings.windows.findIndex(w => w.wall === hit.wall && Math.abs(w.offset - hit.offset) <= w.width / 2 + .2);
+  if (index < 0) { settings.windows.push(fitWindow({ wall: hit.wall, offset: hit.offset, width: 1.8, height: 1.2, sill: .9 })); index = settings.windows.length - 1; }
+  selectWindow(index); dragWindow = index; roomCanvas.setPointerCapture(event.pointerId); render();
+});
+roomCanvas.addEventListener('pointermove', event => {
+  if (dragWindow === null) return;
+  const hit = roomHit(event), w = settings.windows[dragWindow];
+  Object.assign(w, fitWindow({ ...w, wall: hit.wall, offset: hit.offset }));
+  selectWindow(dragWindow); render();
+});
+roomCanvas.addEventListener('pointerup', () => { dragWindow = null; });
+$('deleteWindow').addEventListener('click', () => {
+  if (settings.windows.length < 2) return;
+  settings.windows.splice(settings.selectedWindow, 1); selectWindow(0); render();
+});
 
 function formatMinute(minute){return `${String(Math.floor(minute/60)).padStart(2,'0')}:${String(minute%60).padStart(2,'0')}`;}
 function labelBearing(degrees){const labels=['북','북동','동','남동','남','남서','서','북서'];return `${labels[Math.round(degrees/45)%8]}쪽 · ${Math.round(degrees)}°`;}
+// 05 바람: 계절 바람장미 + 창문별 바람 받는 정도 + 방 맞통풍. windData는 /api/wind의 계절·16방위 요약.
+let windData = null, windSeason = null, windTime = 'all', windStatus = '장소를 검색하면 그 위치의 최근 5년 바람 자료를 불러옵니다.';
+const facing = w => labelBearing(windowBearing(room, w.wall)).replace(' · ', ' ');
+async function loadWind(lat, lon) {
+  windData = null; windStatus = '바람 자료를 불러오는 중…';
+  try {
+    const data = await json(`/api/wind?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}`);
+    if (site.latitude !== lat || site.longitude !== lon) return;
+    windData = data; windStatus = '';
+  } catch (error) { if (site.latitude === lat && site.longitude === lon) windStatus = `바람 자료 불러오기 실패: ${error.message}`; }
+  render();
+}
+document.querySelectorAll('#windSeasons button').forEach(button => button.addEventListener('click', () => { windSeason = button.dataset.season; render(); }));
+document.querySelectorAll('#windPeriods button').forEach(button => button.addEventListener('click', () => { windTime = button.dataset.period; render(); }));
+const WIND_TIMES = { all: '', day: ' 낮', night: ' 밤' };
+// 고른 계절(기본: 날짜의 계절)·시간대의 요약과 주풍. 02 지도·03 3D·05 패널이 함께 쓴다.
+function currentWind() {
+  const month = Number(settings.date.slice(5, 7));
+  const id = windSeason ?? SEASONS.find(s => s[2].includes(month))[0];
+  const raw = windData?.seasons.find(s => s.id === id);
+  const season = raw && windPeriod(raw, windTime);
+  return { id, season, top: season && prevailing(season), label: season ? `${season.name}${WIND_TIMES[windTime]}` : '' };
+}
+// 빌딩풍 주의 지점: 고른 계절·시간대 주풍과 불러온 건물(내 건물 포함)로 어림한다. 주풍·건물 높이가 같으면 다시 계산하지 않는다.
+let gustKey = '', gusts = [];
+function currentGusts() {
+  const top = currentWind().top;
+  if (!importedBuildings || !top) return [];
+  const key = `${top.k}:${importedBuildings.map(b => b.height).join(',')}`;
+  if (key !== gustKey) { gustKey = key; gusts = windHotspots(importedBuildings, top.k * 22.5); }
+  return gusts;
+}
+function drawWind(windows, list, floor) {
+  const { id, season, top, label } = currentWind();
+  document.querySelectorAll('#windSeasons button').forEach(b => b.classList.toggle('active', b.dataset.season === id));
+  document.querySelectorAll('#windPeriods button').forEach(b => b.classList.toggle('active', b.dataset.period === windTime));
+  const { ctx, width, height } = canvas('windRose');
+  const cx = width / 2, cy = height / 2, R = Math.min(width, height) / 2 - 28;
+  const at = (bearing, r) => ({ x: cx + r * Math.sin(rad(bearing)), y: cy - r * Math.cos(rad(bearing)) });
+  ctx.strokeStyle = '#d6dfdb'; ctx.lineWidth = 1;
+  for (const f of [1 / 3, 2 / 3, 1]) { ctx.beginPath(); ctx.arc(cx, cy, R * f, 0, Math.PI * 2); ctx.stroke(); }
+  ctx.fillStyle = '#62747a'; ctx.font = '700 12px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  [['N', 0], ['E', 90], ['S', 180], ['W', 270]].forEach(([t, b]) => { const p = at(b, R + 15); ctx.fillText(t, p.x, p.y); });
+  const body = $('windTable').tBodies[0];
+  if (!season) { $('windSummary').textContent = windStatus; body.replaceChildren(); $('windNote').textContent = ''; return; }
+  const max = Math.max(...season.sectors.map(s => s.freq)) || 1;
+  season.sectors.forEach((s, k) => {
+    const r = R * s.freq / max, a = rad(k * 22.5) - Math.PI / 2, light = Math.round(82 - Math.min(1, s.speed / 6) * 52);
+    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, r, a - rad(9.5), a + rad(9.5)); ctx.closePath();
+    ctx.fillStyle = `hsl(198 55% ${light}%)`; ctx.fill();
+  });
+  ctx.fillStyle = '#62747a'; ctx.font = '600 11px system-ui'; ctx.textAlign = 'left';
+  ctx.fillText(`바깥 원 = ${Math.round(max * 100)}%`, 8, height - 10); ctx.textAlign = 'center';
+  windows.forEach((w, i) => {
+    const b = windowBearing(room, w.wall), p = at(b, R + 4);
+    ctx.strokeStyle = '#e4783d'; ctx.lineWidth = i === settings.selectedWindow ? 3.5 : 2;
+    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(p.x, p.y); ctx.stroke();
+  });
+  ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(cx, cy, 15, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#385058'; ctx.font = '700 10px system-ui'; ctx.fillText(`무풍`, cx, cy - 5); ctx.fillText(`${Math.round(season.calm * 100)}%`, cx, cy + 6);
+  const pct = f => `${Math.round(f * 100)}%`;
+  const results = windows.map(w => windowWind({ room, win: w, floor, season, buildings: list }));
+  const vent = roomVentilation(results, windows, season);
+  const ventText = vent.kind === 'opposite' ? `맞통풍 가능: 마주 보는 창으로 바람이 지나는 시간 ${pct(vent.opposite)}${vent.adjacent ? ` (이웃한 벽 창 ${pct(vent.adjacent)} 추가)` : ''}`
+    : vent.kind === 'adjacent' ? `맞통풍 보통: 이웃한 벽 창으로 바람이 지나는 시간 ${pct(vent.share)}`
+    : vent.kind === 'single' ? '창이 한 벽에만 있어 한쪽 환기(약함). 다른 벽에 창을 추가하면 맞통풍을 볼 수 있습니다'
+    : '이 계절 바람으로는 맞통풍이 거의 생기지 않습니다';
+  $('windSummary').textContent = `${label} 주풍 ${SECTOR_NAMES[top.k]}풍 ${pct(top.freq)} (평균 ${top.speed.toFixed(1)}m/s) · 무풍 ${pct(season.calm)} · ${ventText}`;
+  body.replaceChildren(...results.map((r, i) => {
+    const w = windows[i], cover = r.main?.cover, row = document.createElement('tr');
+    if (i === settings.selectedWindow) row.className = 'selected';
+    const cells = [`${i + 1}. ${facing(w)} 창 ${w.width}m`,
+      r.score > 0 ? `${windGrade(r.score)} (${r.score.toFixed(2)})` : '바람을 등짐',
+      r.score > 0 ? `${r.speed.toFixed(1)}m/s (높이 ${r.height.toFixed(1)}m)` : '-',
+      cover?.building ? `${cover.building.name} ${Math.round(cover.distance)}m 앞 · 주풍 ${Math.round((1 - cover.factor) * 100)}% 약해짐` : '없음'];
+    row.append(...cells.map(text => { const td = document.createElement('td'); td.textContent = text; return td; }));
+    return row;
+  }));
+  const drafty = id === 'winter' ? results.map((r, i) => [windows[i], draftShare(r, season)]).filter(([, share]) => share >= .15) : [];
+  const spots = currentGusts();
+  if (!importedBuildings) $('gustNote').textContent = '';
+  else if (!spots.length) $('gustNote').textContent = `빌딩풍: ${label} 주풍(${SECTOR_NAMES[top.k]}풍) 기준으로 바람이 눈에 띄게 세질 곳은 찾지 못했습니다.`;
+  else {
+    const walk = windAtHeight(top.speed, 2), near = spots.filter(g => Math.hypot(g.x - room.center.x, g.y - room.center.y) < g.r + 30);
+    const corner = spots.filter(g => g.type === 'corner').length, gap = spots.length - corner;
+    $('gustNote').textContent = `⚠ 빌딩풍 주의 ${spots.length}곳(02 지도의 붉은·주황 원, ${label} 주풍 ${SECTOR_NAMES[top.k]}풍 기준): `
+      + [corner && `높은 건물 모서리 ${corner}곳(평소의 약 1.5배, 보행 높이 약 ${(walk * 1.5).toFixed(1)}m/s)`, gap && `건물 사이 틈 ${gap}곳(약 1.3배, 약 ${(walk * 1.3).toFixed(1)}m/s)`].filter(Boolean).join(' · ')
+      + (near.length ? `. 내 건물 바로 옆: ${near.map(g => g.type === 'corner' ? `${g.names[0]} 모서리` : `${g.names.join('–')} 사이`).join(', ')}.` : '. 내 건물 바로 옆에는 없습니다.')
+      + ' 경험칙 어림이라 실제 세기는 건물 모양·가로수·지형에 따라 다릅니다.';
+  }
+  $('windNote').textContent = (drafty.length ? `⚠ 겨울 찬바람: ${drafty.map(([w, s]) => `${facing(w)} 창(${pct(s)})`).join(', ')}이 북서~북풍을 정면으로 받습니다. 외풍과 결로에 주의하세요. ` : '')
+    + (windData.source === 'kma-asos'
+      ? `자료: 기상청 종관기상관측(ASOS) ${windData.station.name}(${windData.station.id}) 지점 실측, ${windData.years} 시간별 10m 바람 ${windData.hours.toLocaleString()}시간. 이 위치에서 ${windData.station.distanceKm}km 떨어진 관측소라 골목 바람·빌딩풍과 지형 차이는 반영되지 않습니다.`
+      : `자료: Open-Meteo 과거 기상(ERA5 재분석) ${windData.years} 시간별 10m 바람, 격자 ${windData.latitude}, ${windData.longitude}. 수 km 격자라 골목 바람·빌딩풍은 반영되지 않습니다.${windData.fallback ? ` (기상청 실측 자료를 쓰지 못함: ${windData.fallback})` : ''}`);
+}
 function render(){
   room.rotation=Number(settings.rotation);
-  room.center = importedBuildings ? buildingCenter(importedBuildings.find(building => building.id === homeId)) : { x: 0, y: 0 };
-  const floor=Number(settings.floor), wall=settings.wall, bearing=windowBearing(room,wall), position=windowPosition(room,wall), list=buildings();
+  room.center = roomAnchor ?? (importedBuildings ? buildingCenter(importedBuildings.find(building => building.id === homeId)) : { x: 0, y: 0 });
+  const selectedBuilding = importedBuildings?.find(building => building.id === homeId);
+  $('buildingHeight').disabled = !selectedBuilding;
+  $('saveHeight').disabled = !selectedBuilding;
+  $('buildingHeight').value = selectedBuilding?.height ?? '';
+  const floor=Number(settings.floor), wall=settings.wall, bearing=windowBearing(room,wall), position=windowPosition(room,wall,current().offset), list=buildings();
   const minute=Number(settings.minute), instant=new Date(`${settings.date}T00:00:00+09:00`);instant.setTime(instant.getTime()+minute*60000);
   const sun=solarPosition(instant,site.latitude,site.longitude);
-  const judgement=directSunAt({room,wall,sun,buildings:list,floor});
-  const day=dailyIntervals({date:settings.date,...site,evaluate:s=>directSunAt({room,wall,sun:s,buildings:list,floor})});
+  drawSunDay();
+  { const d = daylight(sun), badge = $('dayBadge'); badge.textContent = d >= 1 ? '낮' : d <= 0 ? '밤' : sun.altitude >= 0 ? '해 질 녘·해 뜰 녘' : '박명(어스름)'; badge.className = `day-badge ${d >= 1 ? '' : d <= 0 ? 'night' : 'twilight'}`; }
+  const win=fitWindow(current()), all=settings.windows.map(fitWindow);
+  const sunFor=(w,s)=>directSunAt({room,wall:w.wall,offset:w.offset,sun:s,buildings:list,floor,sill:w.sill,windowHeight:w.height,windowWidth:w.width,terrain});
+  const judgement=sunFor(win,sun);
+  const day=dailyIntervals({date:settings.date,...site,evaluate:s=>{const r=all.map(w=>sunFor(w,s));return r.find(x=>x.possible===true)??r.find(x=>x.possible===null)??r[0];}});
   const intervals=day.intervals;
-  $('rotationText').textContent=`${settings.rotation}°`;$('floorText').textContent=`${floor}층`;$('heightText').textContent=`${settings.height}m`;$('timeText').textContent=formatMinute(minute);$('cameraText').textContent=`${settings.camera}°`;
-  $('bearing').textContent=labelBearing(bearing);$('viewBearing').textContent=labelBearing(bearing);
+  // 동지 일조 기준: 선택한 연도의 12월 22일(동지 무렵) 하루를 같은 창문들로 따로 계산한다.
+  // ponytail: 동지 날짜를 22일로 고정. 해에 따라 21일이지만 태양 위치 차이는 무시할 만큼 작다.
+  const solsticeDay=dailyIntervals({date:`${settings.date.slice(0,4)}-12-22`,...site,evaluate:s=>{const r=all.map(w=>sunFor(w,s));return r.find(x=>x.possible===true)??r.find(x=>x.possible===null)??r[0];}});
+  const sv=solsticeVerdict(solsticeDay), hm=m=>`${Math.floor(m/60)}시간${m%60?` ${m%60}분`:''}`;
+  $('solsticeStatus').textContent=sv.ok?'충족':sv.unknown?'판정 불확실':'미달';$('solsticeStatus').className=`solstice-badge ${sv.ok?'ok':sv.unknown?'unknown':'fail'}`;
+  $('solsticeText').textContent=`동지(12월 22일) 9~15시 최장 연속 ${hm(sv.continuous)} (기준 2시간) · 8~16시 합계 ${hm(sv.total)} (기준 4시간)`+(solsticeDay.intervals.length?` · 직사광 ${solsticeDay.intervals.map(i=>`${formatMinute(i.start)}–${formatMinute(i.end)}`).join(', ')}`:' · 직사광 없음')+(sv.unknown&&!sv.ok?' · 높이 미상 건물 때문에 일부 시간 판정 불가':'');
+  $('rotationText').textContent=`${settings.rotation}°`;$('floorText').textContent=`${floor}층`;$('timeText').textContent=formatMinute(minute);
+  $('bearing').textContent=labelBearing(bearing);
   $('confirmation').textContent=`이 창문은 ${labelBearing(bearing)}을 향합니다. 지도에서 주황색 화살표 쪽을 확인하세요.`;
   $('status').textContent=judgement.possible === null ? '차폐 미확인' : judgement.possible ? '직사광 가능' : '직사광 차단';$('status').className=`status ${judgement.possible?'yes':''}`;
-  $('resultText').textContent=`${formatMinute(minute)} · ${judgement.reason}`;
+  $('resultText').textContent=`${homeId && homeId === provisionalId ? '⚠ 임시 선택 건물 기준(주소 건물 미확인) · ' : ''}${formatMinute(minute)} · ${judgement.reason}`;
   $('solarText').textContent=`태양 고도 ${sun.altitude.toFixed(1)}° / 방위 ${sun.azimuth.toFixed(1)}°`;
   const uncertain = day.samples.some(sample => sample.unknown);
   $('intervalText').textContent=(intervals.length?intervals.map(i=>`${formatMinute(i.start)}–${formatMinute(i.end)}`).join(' · '):'이 배치에서 예상 구간 없음')+(uncertain?' · 높이 미상 건물 때문에 일부 시간은 판정 불가':'');
   renderScene();
-  realMap?.sync({ buildings: importedBuildings, site, homeId, room, wall });
-  drawMap(list,bearing,position,sun);drawView(list,bearing,position,floor,Number(settings.camera));
+  realMap?.sync({ buildings: importedBuildings, site, homeId, room, wall, wind: currentWind().top, sun, gusts: currentGusts() });
+  drawMap(list,bearing,position,sun);drawRoom(list,sun,floor);drawWind(all,list,floor);
   try{localStorage.setItem('sunlight-demo',JSON.stringify(settings));}catch{}
 }
+$('map').addEventListener('wheel', event => {
+  event.preventDefault();
+  mapZoom = Math.max(1, Math.min(20, mapZoom * (event.deltaY < 0 ? 1.2 : 1 / 1.2)));
+  render();
+}, { passive: false });
 window.addEventListener('resize',render);render();
 async function initializeRealMap() {
   const element = $('realMap'), status = $('realMapStatus');
@@ -264,14 +893,19 @@ async function initializeRealMap() {
   try {
     realMap = await createRealMap({
       container: element,
-      onSelect(id) { if (importedBuildings?.some(building => building.id === id)) {
-        homeId = id; $('homeBuilding').value = id; render();
-      } },
+      onSelect(id, lngLat, ray) {
+        if (id === homeId && lngLat) { placeWindowAt(toLocal(lngLat, site), ray); return; }
+        if (importedBuildings?.some(building => building.id === id)) {
+          homeId = id; provisionalId = null; roomAnchor = null; $('homeBuilding').value = id;
+          $('dataStatus').textContent = `${$('homeBuilding').selectedOptions[0]?.text ?? '건물'} 선택 · 같은 건물을 다시 클릭하면 클릭한 외벽에 창문을 배치합니다.`;
+          render();
+        }
+      },
       onStatus(message) { status.textContent = message; }
     });
     $('neighborhood').closest('.neighborhood-panel').classList.add('real-map-ready');
     realMap.resize();
-    realMap.sync({ buildings: importedBuildings, site, homeId, room, wall: settings.wall });
+    realMap.sync({ buildings: importedBuildings, site, homeId, room, wall: settings.wall, wind: currentWind().top, gusts: currentGusts() });
   } catch (error) {
     element.hidden = true;
     status.textContent = `실제 지도 로딩 실패: ${error.message} · 기존 3D 모형을 표시합니다.`;

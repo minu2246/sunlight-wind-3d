@@ -52,3 +52,14 @@ export function dailyIntervals({ date, latitude, longitude, evaluate, stepMinute
   }
   return { intervals, samples, stepMinutes };
 }
+
+// 일조권 판례 기준(동지일, 진태양시가 아닌 한국 표준시로 단순화): 09~15시 중 연속 2시간 이상 또는 08~16시 중 합계 4시간 이상 직사광이면 충족.
+// day = dailyIntervals 결과. 높이 미상 건물로 판정 불가한 시각이 있으면 unknown.
+export function solsticeVerdict(day) {
+  const step = day.stepMinutes; let run = 0, continuous = 0, total = 0, unknown = false;
+  for (const s of day.samples) {
+    if (s.minute >= 540 && s.minute < 900) { run = s.active ? run + step : 0; continuous = Math.max(continuous, run); }
+    if (s.minute >= 480 && s.minute < 960) { if (s.active) total += step; if (s.unknown) unknown = true; }
+  }
+  return { continuous, total, ok: continuous >= 120 || total >= 240, unknown };
+}
