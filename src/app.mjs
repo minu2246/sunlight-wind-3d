@@ -320,10 +320,19 @@ function drawMap(list, bearing, position, sun) {
     ctx.strokeText(b.label, c.x, c.y - 13); ctx.fillText(b.label, c.x, c.y - 13);
   }
   polygon(rectangle(0,0,room.width,room.depth).map(p=>add(rotate(p,room.rotation),room.center)), '#173d46', '#fff');
-  const p = xy(position), end = xy(add(position, scale(direction(bearing), 8)));
-  ctx.strokeStyle='#ef873c';ctx.lineWidth=4;ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(end.x,end.y);ctx.stroke();
-  ctx.fillStyle='#ef873c';ctx.beginPath();ctx.arc(p.x,p.y,5,0,Math.PI*2);ctx.fill();
-  ctx.save();ctx.translate(end.x,end.y);ctx.rotate(rad(bearing));ctx.beginPath();ctx.moveTo(0,-7);ctx.lineTo(6,6);ctx.lineTo(-6,6);ctx.closePath();ctx.fill();ctx.restore();
+  // 창문 방향 화살표: 확대 배율과 관계없이 화면에서 70px 길이, 흰 테두리로 건물 위에서도 보이게.
+  const p = xy(position);
+  ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(rad(bearing));
+  const shaft = () => { ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, -52); ctx.stroke(); };
+  const head = () => { ctx.beginPath(); ctx.moveTo(0, -72); ctx.lineTo(13, -48); ctx.lineTo(-13, -48); ctx.closePath(); };
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = 11; shaft(); head(); ctx.lineWidth = 5; ctx.stroke();
+  ctx.strokeStyle = '#e76131'; ctx.lineWidth = 6; shaft(); ctx.fillStyle = '#e76131'; head(); ctx.fill();
+  ctx.beginPath(); ctx.arc(0, 0, 6, 0, Math.PI * 2); ctx.fill(); ctx.lineWidth = 2.5; ctx.strokeStyle = '#fff'; ctx.stroke();
+  ctx.restore();
+  const tip = { x: p.x + Math.sin(rad(bearing)) * 88, y: p.y - Math.cos(rad(bearing)) * 88 };
+  ctx.font = 'bold 12px sans-serif'; ctx.textAlign = 'center'; ctx.lineWidth = 4; ctx.strokeStyle = '#fff'; ctx.fillStyle = '#b4471c';
+  ctx.strokeText(`창 방향 ${labelBearing(bearing)}`, tip.x, tip.y + 4); ctx.fillText(`창 방향 ${labelBearing(bearing)}`, tip.x, tip.y + 4);
   const wind = currentWind();
   if (wind.top) { // 주풍: 바람이 불어오는 쪽에서 방을 향하는 파란 화살표
     const from = direction(wind.top.k * 22.5), tail = xy(add(room.center, scale(from, extent * .62 / mapZoom + 6))), head = xy(add(room.center, scale(from, 9)));

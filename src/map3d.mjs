@@ -58,7 +58,7 @@ export function windowLine(room, wall, site) {
   const start = windowPosition(room, wall);
   const outward = direction(windowBearing(room, wall));
   return { type: 'Feature', geometry: { type: 'LineString', coordinates: [
-    toLongitudeLatitude(start, site), toLongitudeLatitude({ x: start.x + outward.x * 15, y: start.y + outward.y * 15 }, site)
+    toLongitudeLatitude(start, site), toLongitudeLatitude({ x: start.x + outward.x * 30, y: start.y + outward.y * 30 }, site)
   ] }, properties: {} };
 }
 
@@ -141,9 +141,17 @@ export async function createRealMap({ container, onSelect, onStatus }) {
     'fill-extrusion-base': ['get', 'displayHeight'], 'fill-extrusion-height': ['+', ['get', 'displayHeight'], .6], 'fill-extrusion-opacity': 1
   } }, label);
   map.addSource('window-direction', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
-  map.addLayer({ id: 'window-direction-line', source: 'window-direction', type: 'line', paint: {
+  // 땅 위 방향선(흰 테두리 + 주황). 건물 사이로는 가려질 수 있어, 아래 화살표 표식을 건물 위에 항상 띄운다.
+  map.addLayer({ id: 'window-direction-casing', source: 'window-direction', type: 'line', layout: { 'line-cap': 'round' }, paint: { 'line-color': '#fff', 'line-width': 9, 'line-opacity': .9 } });
+  map.addLayer({ id: 'window-direction-line', source: 'window-direction', type: 'line', layout: { 'line-cap': 'round' }, paint: {
     'line-color': '#e76131', 'line-width': 5, 'line-opacity': .95
   } });
+  // 창문 방향 화살표 표식: 지도 면에 눕혀(pitch·rotation 'map') 창 바로 바깥에 둔다. DOM 표식이라 건물에 가려지지 않는다.
+  const arrowEl = document.createElement('div');
+  arrowEl.className = 'window-arrow';
+  arrowEl.innerHTML = '<svg viewBox="0 0 40 64" width="60" height="96" aria-hidden="true"><path d="M20 2 L37 26 L26 26 L26 62 L14 62 L14 26 L3 26 Z" fill="#e76131" stroke="#fff" stroke-width="3" stroke-linejoin="round"/></svg>';
+  arrowEl.title = '창문이 향하는 방향';
+  const windowArrow = new maplibregl.Marker({ element: arrowEl, rotationAlignment: 'map', pitchAlignment: 'map', anchor: 'bottom' });
   // 바람: 옅은 바람길 위로 꼬리가 사라지는 줄기가 흐른다(땅 위, 건물 사이로 보였다 가려졌다 한다).
   map.addSource('wind-lanes', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
   map.addLayer({ id: 'wind-lanes-line', source: 'wind-lanes', type: 'line', layout: { 'line-cap': 'round' }, paint: { 'line-color': '#2f7fa8', 'line-width': 1.2, 'line-opacity': .18 } }, 'analysis-buildings-3d');
@@ -256,7 +264,9 @@ export async function createRealMap({ container, onSelect, onStatus }) {
         const night = !!sun && sun.altitude < -3;
         if (night !== isNight) { isNight = night; setPatterns(night); }
       }
-      map.getSource('window-direction').setData(buildings && homeId ? windowLine(room, wall, site) : { type: 'FeatureCollection', features: [] });
+      const line = buildings && homeId ? windowLine(room, wall, site) : null;
+      map.getSource('window-direction').setData(line || { type: 'FeatureCollection', features: [] });
+      if (line) windowArrow.setLngLat(line.geometry.coordinates[0]).setRotation(windowBearing(room, wall)).addTo(map); else windowArrow.remove();
     },
     reset() { map.easeTo({ bearing: -35, pitch: 60, zoom: 16.5 }); },
     resize() { map.resize(); }
