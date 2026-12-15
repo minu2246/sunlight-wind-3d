@@ -464,8 +464,8 @@ function drawRoom3d() {
     sunDot();
   }
   ctx.fillStyle = '#173d46'; ctx.font = 'bold 12px sans-serif'; ctx.textAlign = 'left';
-  ctx.fillText(inside ? '방 안 시점 · 드래그: 둘러보기 · 휠: 앞뒤 이동 · 벽 클릭: 창문 추가 · 창문 드래그: 이동' : '위에서 보기 · 안쪽 벽 클릭: 창문 추가 · 창문 드래그: 이동 · 빈 곳 드래그: 회전 · 휠: 확대', 12, 20);
-  if (flowNote) { ctx.fillStyle = '#245f80'; `${REDUCE_MOTION ? '파란 화살표' : '바람 줄기'}: ${flowNote}`.split('\n').forEach((text, i) => ctx.fillText(text, 12, 38 + 16 * i)); }
+  (inside ? ['방 안 시점 · 드래그: 둘러보기 · 휠/↑↓: 앞뒤 · ←→/Shift+휠/오른쪽 드래그: 좌우', '벽 클릭: 창문 추가 · 창문 드래그: 이동'] : ['위에서 보기 · 안쪽 벽 클릭: 창문 추가 · 창문 드래그: 이동', '빈 곳 드래그: 회전 · 휠: 확대']).forEach((text, i) => ctx.fillText(text, 12, 20 + 15 * i));
+  if (flowNote) { ctx.fillStyle = '#245f80'; `${REDUCE_MOTION ? '파란 화살표' : '바람 줄기'}: ${flowNote}`.split('\n').forEach((text, i) => ctx.fillText(text, 12, 53 + 16 * i)); }
 }
 // 바람 줄기 애니메이션: 3D 방 위에 겹친 캔버스(#room3dWind)에 그린다. 방 장면은 다시 그리지 않고 room3dCamera 투영만 쓴다.
 // 고정 바람길(유선)을 옅게 깔고, 그 위로 꼬리가 긴 줄기가 흐른다. 창밖 부분은 창 구멍 안에서만 보이게 잘라 낸다.
@@ -567,9 +567,24 @@ function pick3d(event) {
 }
 const room3d = $('room3d');
 let room3dDrag = null;
+// 방 안 시점 이동: forward = 보는 방향(m), side = 오른쪽(m). 벽 안쪽 0.2m까지.
+function moveInside(forward, side) {
+  const d = direction(roomCam.look), r = direction(roomCam.look + 90);
+  roomCam.pos = { x: Math.max(-room.width / 2 + .2, Math.min(room.width / 2 - .2, roomCam.pos.x + d.x * forward + r.x * side)), y: Math.max(-room.depth / 2 + .2, Math.min(room.depth / 2 - .2, roomCam.pos.y + d.y * forward + r.y * side)) };
+}
+room3d.addEventListener('contextmenu', event => event.preventDefault());
+room3d.addEventListener('keydown', event => {
+  if (!roomCam.inside) return;
+  const step = { ArrowUp: [.3, 0], KeyW: [.3, 0], ArrowDown: [-.3, 0], KeyS: [-.3, 0], ArrowLeft: [0, -.3], KeyA: [0, -.3], ArrowRight: [0, .3], KeyD: [0, .3] }[event.code];
+  if (!step) return;
+  event.preventDefault(); moveInside(...step); drawRoom3d();
+});
 room3d.addEventListener('pointerdown', event => {
   const hit = pick3d(event);
   const index = hit ? settings.windows.findIndex(w => w.wall === hit.wall && Math.abs(w.offset - hit.offset) <= w.width / 2 + .1 && hit.z >= w.sill - .1 && hit.z <= w.sill + w.height + .1) : -1;
+  room3d.focus({ preventScroll: true });
+  // 오른쪽 버튼이나 Shift+드래그 = 시점 평행 이동(방 안: 좌우·앞뒤 걷기)
+  if (roomCam.inside && (event.button === 2 || event.shiftKey)) { room3dDrag = { x: event.clientX, y: event.clientY, moved: true, pan: true }; room3d.setPointerCapture(event.pointerId); return; }
   room3dDrag = { x: event.clientX, y: event.clientY, moved: false, wallHit: index < 0 ? hit : null };
   if (index >= 0) { const w = settings.windows[index]; room3dDrag.window = index; room3dDrag.grab = { offset: hit.offset - w.offset, z: hit.z - w.sill }; selectWindow(index); render(); }
   room3d.setPointerCapture(event.pointerId);
@@ -585,7 +600,8 @@ room3d.addEventListener('pointermove', event => {
   }
   if (!room3dDrag.moved) return;
   const dx = event.clientX - room3dDrag.x, dy = event.clientY - room3dDrag.y;
-  if (roomCam.inside) { roomCam.look -= dx * .3; roomCam.lookPitch = Math.max(-45, Math.min(45, roomCam.lookPitch + dy * .3)); }
+  if (room3dDrag.pan) moveInside(dy * .015, -dx * .015); // 끌어당기는 방향으로 장면이 따라온다
+  else if (roomCam.inside) { roomCam.look -= dx * .3; roomCam.lookPitch = Math.max(-45, Math.min(45, roomCam.lookPitch + dy * .3)); }
   else { roomCam.yaw -= dx * .5; roomCam.pitch = Math.max(10, Math.min(85, roomCam.pitch + dy * .3)); }
   Object.assign(room3dDrag, { x: event.clientX, y: event.clientY }); drawRoom3d();
 });
@@ -600,8 +616,9 @@ room3d.addEventListener('pointerup', () => {
 room3d.addEventListener('wheel', event => {
   event.preventDefault();
   if (roomCam.inside) {
-    const step = event.deltaY > 0 ? -.3 : .3, d = direction(roomCam.look);
-    roomCam.pos = { x: Math.max(-room.width / 2 + .2, Math.min(room.width / 2 - .2, roomCam.pos.x + d.x * step)), y: Math.max(-room.depth / 2 + .2, Math.min(room.depth / 2 - .2, roomCam.pos.y + d.y * step)) };
+    // 세로 휠 = 앞뒤, 가로 휠(트랙패드 좌우)·Shift+휠 = 좌우
+    const sideways = event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY), amount = sideways ? (event.deltaX || event.deltaY) : event.deltaY;
+    if (amount) sideways ? moveInside(0, amount > 0 ? .3 : -.3) : moveInside(amount > 0 ? -.3 : .3, 0);
   } else roomCam.dist = Math.max(6, Math.min(25, roomCam.dist * (event.deltaY > 0 ? 1.1 : 1 / 1.1)));
   drawRoom3d();
 }, { passive: false });

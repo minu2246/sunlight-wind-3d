@@ -23,10 +23,30 @@ export function mapBuildingData(buildings, site, homeId) {
       id: building.id, name: building.name, selected: building.id === homeId,
       heightUnknown: building.height === null,
       displayHeight: building.height ?? 14,
-      facade: facadeColor(building.id)
+      facade: facadeColor(building.id),
+      // 외벽 무늬(층별 창문): 내 건물 = 주황, 높이 미상 = 회색, 그 외 외벽색별. 낮은 건물(12m 미만)은 창이 드문 주택 무늬.
+      pattern: building.id === homeId ? 'facade-home' : building.height === null ? 'facade-unknown'
+        : `facade-${FACADES.indexOf(facadeColor(building.id))}${(building.height ?? 14) < 12 ? '-low' : ''}`
     },
     geometry: { type: 'Polygon', coordinates: [[...building.footprint, building.footprint[0]].map(point => toLongitudeLatitude(point, site))] }
   })) };
+}
+
+// 외벽 무늬: 32×32(지도 픽셀, 줌 16에서 약 1m/픽셀)에 층 높이 약 3m마다 창 줄과 층 사이 띠. pixelRatio 2로 그린다.
+export function facadePattern(color, low = false) {
+  const scale = 2, size = 32 * scale, canvas = document.createElement('canvas'); canvas.width = canvas.height = size;
+  const ctx = canvas.getContext('2d'); ctx.fillStyle = color; ctx.fillRect(0, 0, size, size);
+  const shade = (hex, k) => '#' + [1, 3, 5].map(i => Math.max(0, Math.min(255, Math.round(parseInt(hex.slice(i, i + 2), 16) * k))).toString(16).padStart(2, '0')).join('');
+  for (let floor = 0; floor < 32; floor += 3.2) {
+    const y = Math.round(floor * scale);
+    ctx.fillStyle = shade(color, .9); ctx.fillRect(0, y, size, scale * .5); // 층 사이 띠
+    for (let x = low ? 3 : 1; x < 32; x += low ? 10 : 4) {
+      const glass = ctx.createLinearGradient(0, y + scale, 0, y + scale * 2.6);
+      glass.addColorStop(0, '#5d7487'); glass.addColorStop(1, '#2e3d4b');
+      ctx.fillStyle = glass; ctx.fillRect(x * scale, y + scale, (low ? 3 : 2.4) * scale, scale * 1.7);
+    }
+  }
+  return { image: ctx.getImageData(0, 0, size, size), pixelRatio: scale };
 }
 
 export function windowLine(room, wall, site) {
@@ -98,13 +118,22 @@ export async function createRealMap({ container, onSelect, onStatus }) {
       'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0],
       'fill-extrusion-opacity': .86
     } }, label);
+  const addPattern = (name, p) => map.addImage(name, p.image, { pixelRatio: p.pixelRatio });
+  FACADES.forEach((color, i) => { addPattern(`facade-${i}`, facadePattern(color)); addPattern(`facade-${i}-low`, facadePattern(color, true)); });
+  addPattern('facade-home', facadePattern('#e4783d'));
+  addPattern('facade-unknown', facadePattern('#b8b6a7'));
   // 문자열 id("way/1:0:0" 등)는 GeoJSON feature id로 쓰이지 않으므로 속성 id를 승격한다.
-  map.addSource('analysis-buildings', { type: 'geojson', promoteId: 'id', data: { type: 'FeatureCollection', features: [] } });
+  map.addSource('analysis-buildings', { type: 'geojson', promoteId: 'id', maxzoom: 16, /* 외벽 무늬 1픽셀 ≈ 1m가 되는 줌 */ data: { type: 'FeatureCollection', features: [] } });
   map.addLayer({ id: 'analysis-buildings-3d', source: 'analysis-buildings', type: 'fill-extrusion', minzoom: 13,
     paint: {
-      'fill-extrusion-color': ['case', ['get', 'selected'], '#e4783d', ['get', 'heightUnknown'], '#b8b6a7', ['get', 'facade']],
-      'fill-extrusion-height': ['get', 'displayHeight'], 'fill-extrusion-opacity': .95
+      'fill-extrusion-pattern': ['get', 'pattern'],
+      'fill-extrusion-height': ['get', 'displayHeight'], 'fill-extrusion-opacity': 1
     } }, label);
+  // 옥상: 무늬가 지붕까지 덮지 않도록 꼭대기에 0.6m 난간 판을 얹는다.
+  map.addLayer({ id: 'analysis-roofs-3d', source: 'analysis-buildings', type: 'fill-extrusion', minzoom: 13, paint: {
+    'fill-extrusion-color': ['case', ['get', 'selected'], '#d9774a', '#c9c7c0'],
+    'fill-extrusion-base': ['get', 'displayHeight'], 'fill-extrusion-height': ['+', ['get', 'displayHeight'], .6], 'fill-extrusion-opacity': 1
+  } }, label);
   map.addSource('window-direction', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
   map.addLayer({ id: 'window-direction-line', source: 'window-direction', type: 'line', paint: {
     'line-color': '#e76131', 'line-width': 5, 'line-opacity': .95
@@ -117,12 +146,14 @@ export async function createRealMap({ container, onSelect, onStatus }) {
     'line-width': ['interpolate', ['linear'], ['zoom'], 14, 2, 17, 4.5],
     'line-gradient': ['interpolate', ['linear'], ['line-progress'], 0, 'rgba(36,110,160,0)', .6, 'rgba(36,110,160,.55)', 1, 'rgba(20,95,150,.95)']
   } }, 'analysis-buildings-3d');
-  map.on('click', 'analysis-buildings-3d', event => {
-    const id = event.features?.[0]?.id;
-    if (id !== undefined) onSelect(String(id), [event.lngLat.lng, event.lngLat.lat]);
-  });
-  map.on('mouseenter', 'analysis-buildings-3d', () => { map.getCanvas().style.cursor = 'pointer'; });
-  map.on('mouseleave', 'analysis-buildings-3d', () => { map.getCanvas().style.cursor = ''; });
+  for (const layer of ['analysis-buildings-3d', 'analysis-roofs-3d']) {
+    map.on('click', layer, event => {
+      const id = event.features?.[0]?.id;
+      if (id !== undefined) onSelect(String(id), [event.lngLat.lng, event.lngLat.lat]);
+    });
+    map.on('mouseenter', layer, () => { map.getCanvas().style.cursor = 'pointer'; });
+    map.on('mouseleave', layer, () => { map.getCanvas().style.cursor = ''; });
+  }
   onStatus('실제 지도 로딩 완료 · 드래그 회전, 마우스 휠 확대, 건물 클릭 선택 · 선택한 건물을 다시 클릭하면 그 외벽에 창문 배치');
   const REDUCE_MOTION = matchMedia('(prefers-reduced-motion: reduce)').matches;
   let wind = null, windSite = null, windFrame = 0, lastWind = '', lastShadow = '';
