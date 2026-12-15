@@ -140,7 +140,12 @@ export function skyFactor(p, a, b, sill, top, inward, nu = 6, nv = 4) {
 }
 
 // 상자(높이 z0(기본 0) ~ h, 바닥 x0~x1·y0~y1)를 점 p에서 dir 방향으로 가는 반직선이 지나는지(슬랩 검사). 지나면 처음 닿는 t, 아니면 false.
+// box에 cx, cy, rot가 있으면(가구 부품) x0~y1은 중심 기준 좌표이고 상자는 rot°만큼 시계 방향으로 돌아가 있다: 반직선을 상자 쪽 좌표로 옮겨 검사한다.
 export function rayHitsBox(p, dir, box) {
+  if (box.cx !== undefined) {
+    const a = (box.rot || 0) * Math.PI / 180, c = Math.cos(a), s = Math.sin(a), dx = p.x - box.cx, dy = p.y - box.cy;
+    p = { x: dx * c - dy * s, y: dx * s + dy * c, z: p.z }; dir = { x: dir.x * c - dir.y * s, y: dir.x * s + dir.y * c, z: dir.z };
+  }
   let lo = 1e-6, hi = Infinity;
   for (const [axis, min, max] of [['x', box.x0, box.x1], ['y', box.y0, box.y1], ['z', box.z0 || 0, box.h]]) {
     if (Math.abs(dir[axis]) < 1e-12) { if (p[axis] < min || p[axis] > max) return false; continue; }
