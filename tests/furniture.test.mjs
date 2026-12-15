@@ -39,3 +39,15 @@ test('new furniture goes to a free spot instead of stacking', async () => {
     assert.ok(!(a.x0 < b.x1 - 1e-9 && b.x0 < a.x1 - 1e-9 && a.y0 < b.y1 - 1e-9 && b.y0 < a.y1 - 1e-9), `beds ${i} and ${j} overlap`);
   }
 });
+
+test('custom furniture size scales parts and survives sanitize', async () => {
+  const { furnitureParts, sanitizeFurniture, sizeOf } = await import('../src/furniture.mjs');
+  for (const type of ['wardrobe', 'plant', 'bed1']) {
+    const item = { type, x: 0, y: 0, rot: 0, w: 1.6, d: .7, h: 1.4 }, ps = furnitureParts(item);
+    assert.ok(Math.abs(Math.max(...ps.map(p => p.h)) - 1.4) < 1e-9, `${type} height`);
+    const k = type === 'plant' ? 1.2 : 1; // 화분 잎은 원래도 화분 칸 밖으로 조금 나온다
+    assert.ok(ps.every(p => p.x0 >= -.8 * k - .06 && p.x1 <= .8 * k + .06 && p.y0 >= -.35 * k - .06 && p.y1 <= .35 * k + .06), `${type} footprint`);
+  }
+  const [f] = sanitizeFurniture([{ type: 'desk', x: 0, y: 0, rot: 0, w: 9, h: 'x' }]);
+  assert.deepEqual(sizeOf(f), { w: 4, d: .6, h: .75 });
+});

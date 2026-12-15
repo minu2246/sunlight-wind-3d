@@ -31,3 +31,17 @@ test('지도 창문 방향도 태양 계산의 방 회전을 따른다', () => {
   const line = windowLine(room, 'south', site).geometry.coordinates;
   assert.ok(line[1][0] < line[0][0]);
 });
+
+test('roadLines keeps nearby roads in local metres and drops rail', async () => {
+  const { roadLines } = await import('../src/map3d.mjs');
+  const site = { latitude: 36.3, longitude: 127.35 };
+  const feats = [
+    { properties: { class: 'minor' }, geometry: { type: 'LineString', coordinates: [[127.35, 36.3], [127.351, 36.3]] } },
+    { properties: { class: 'rail' }, geometry: { type: 'LineString', coordinates: [[127.35, 36.3], [127.351, 36.3]] } },
+    { properties: { class: 'primary' }, geometry: { type: 'LineString', coordinates: [[127.5, 36.5], [127.51, 36.5]] } } // 멀리
+  ];
+  const roads = roadLines(feats, site);
+  assert.equal(roads.length, 1);
+  assert.equal(roads[0].width, 7);
+  assert.ok(Math.abs(roads[0].points[1].x - 89.7) < 2 && Math.abs(roads[0].points[1].y) < .5);
+});

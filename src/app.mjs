@@ -1,5 +1,5 @@
 import { WALLS, add, scale, direction, rotate, windowPosition, windowBearing, rectangle, directSunAt, firstBuildingHit, rad, floorPatch, projectAlong, exitPoint, lightReach, skyFactor, sunReaches, convexHull, rayHitsBox } from './geometry.mjs';
-import { FURNITURE, MAX_FURNITURE, freeSpot, furnitureBox, furnitureParts, partPoint, partCorners, insideFurniture, keepInside, sanitizeFurniture } from './furniture.mjs';
+import { FURNITURE, FURNITURE_LIMITS, sizeOf, MAX_FURNITURE, freeSpot, furnitureBox, furnitureParts, partPoint, partCorners, insideFurniture, keepInside, sanitizeFurniture } from './furniture.mjs';
 import { solarPosition, dailyIntervals, solsticeVerdict } from './solar.mjs';
 import { normalizeBuildings, estimateMissingHeights, geojsonCenter, pickHomeBuilding, toLocal, wallAnchor, wallHit } from './geodata.mjs';
 import { fitCamera, drawNeighborhood, pointInPolygon, PYEONG, polygonArea, cornersOutside } from './neighborhood3d.mjs';
@@ -15,6 +15,7 @@ let importedBuildings = null, terrain = null; // terrain: 지형 고도(주소 �
 let homeId = null;
 let provisionalId = null; // 주소 건물로 확인되지 않은 자동 선택 건물
 const FURNITURE_SHOWN = 3; let furnitureListOpen = false; // 가구 햇빛 목록: 접었을 때 보이는 줄 수, 펼침 여부
+let roads = []; // 지도 타일에서 꺼낸 길 [{cls, width, points}] (지역 좌표 m). 02 평면 지도·03 창밖 땅에 그린다.
 let roomAnchor = null; // 클릭한 외벽 안쪽에 붙인 방 중심. 없으면 건물 중심에 임시 배치
 let mapTransform = null; // 2D 위치도 화면 좌표 → 지역 좌표 변환용
 let mapZoom = 4; // 2D 위치도 배율. 1 = 불러온 건물 전체, 기본은 방 주변 확대
@@ -357,6 +358,15 @@ function drawMap(list, bearing, position, sun) {
     ctx.beginPath(); points.forEach((p, i) => { const q = xy(p); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); });
     ctx.closePath(); ctx.fillStyle = fill; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = stroke; ctx.stroke();
   }
+  // 길: 3D 지도와 같은 타일의 길을 실제 폭(어림)으로. 회색 테두리 → 흰 길 순서로 두 번 그려 교차로가 이어져 보이게.
+  ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  for (const [color, extra] of [['#d3d8d2', 2], ['#ffffff', 0]]) for (const road of roads) {
+    ctx.beginPath(); road.points.forEach((p, i) => { const q = xy(p); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); });
+    ctx.strokeStyle = color; ctx.lineWidth = Math.max(1.5, road.width * unit) + extra; ctx.stroke();
+  }
+  for (const road of roads) if (road.width >= 10 && road.width * unit > 6) { // 큰 길 가운데 노란 선(지도처럼)
+    ctx.beginPath(); road.points.forEach((p, i) => { const q = xy(p); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); }); ctx.strokeStyle = '#f2c230'; ctx.lineWidth = 1.2; ctx.stroke(); }
+  ctx.restore();
   for (const b of list) { polygon(b.footprint, b.color); const center = xy(buildingCenter(b)); ctx.fillStyle='#fff'; ctx.font='bold 11px sans-serif'; ctx.textAlign='center'; ctx.fillText(b.height === null ? '?' : `${Math.round(b.height)}m`, center.x, center.y); }
   polygon(home ? home.footprint : rectangle(0,0,15,13), '#f8d9c2', '#e4783d'); // 내 건물: 3D 지도와 같은 주황 강조
   // 건물명(없으면 건물번호). 건물 폭보다 긴 이름은 확대해야 보이고, 내 건물 이름은 항상 보인다.
@@ -529,8 +539,24 @@ function drawRoom3d() {
     // 창밖: 땅과 주변 건물(실제 좌표를 방 기준으로 변환, 땅은 내 층 바닥보다 (층-1)×2.8m 아래). 먼 건물부터 그린다.
     const base = (floor - 1) * H;
     sunDot();
-    path([{ x: -3000, y: -3000, z: -base }, { x: 3000, y: -3000, z: -base }, { x: 3000, y: 3000, z: -base }, { x: -3000, y: 3000, z: -base }]); ctx.fillStyle = mixHex('#1f2a28', '#9db0a4', dl); ctx.fill();
+    path([{ x: -3000, y: -3000, z: -base }, { x: 3000, y: -3000, z: -base }, { x: 3000, y: 3000, z: -base }, { x: -3000, y: 3000, z: -base }]); ctx.fillStyle = mixHex('#1f2422', '#a9ad9f', dl); ctx.fill();
     const local = p => rotate({ x: p.x - room.center.x, y: p.y - room.center.y }, -room.rotation);
+    // 길: 인도(밝은 보도블록) → 연석 → 아스팔트 → 차선 순서로 땅 위에 깐다. 선분마다 길 방향(t)·옆 방향(n)으로 띠를 만든다.
+    // 차선: 폭 10m 이상은 가운데 노란 겹선 + 흰 점선 차로 경계, 7m 골목은 흰 점선 가운데선, 더 좁은 길은 선 없음. 점선은 150m 안만.
+    const segs = [];
+    for (const road of roads) { const pts = road.points.map(local);
+      for (let k = 1; k < pts.length; k++) { const a = pts[k - 1], b = pts[k], len = Math.hypot(b.x - a.x, b.y - a.y);
+        if (len < .01 || Math.min(Math.hypot(a.x, a.y), Math.hypot(b.x, b.y)) > 400) continue;
+        segs.push({ a, b, len, w: road.width, t: { x: (b.x - a.x) / len, y: (b.y - a.y) / len }, near: Math.min(Math.hypot(a.x - eye.x, a.y - eye.y), Math.hypot(b.x - eye.x, b.y - eye.y)) }); } }
+    const strip = (g, s0, s1, o0, o1, z = -base) => { const p = (s, o) => ({ x: g.a.x + g.t.x * s - g.t.y * o, y: g.a.y + g.t.y * s + g.t.x * o, z }); return [p(s0, o0), p(s1, o0), p(s1, o1), p(s0, o1)]; };
+    const layer = (color, make) => { ctx.beginPath(); for (const g of segs) for (const q of make(g)) path(q, false); ctx.fillStyle = color; ctx.fill('nonzero'); };
+    const half = g => g.w / 2, ext = g => Math.min(g.w / 2, 4); // 끝을 늘려 꺾인 곳·교차로 틈을 메움
+    layer(mixHex('#2b2c2b', '#cfcac0', dl), g => [strip(g, -ext(g) - 2, g.len + ext(g) + 2, -half(g) - 2.2, half(g) + 2.2)]); // 인도
+    layer(mixHex('#3a3a38', '#e9e6de', dl), g => [strip(g, -ext(g), g.len + ext(g), -half(g) - .25, half(g) + .25)]); // 연석
+    layer(mixHex('#121416', '#50565a', dl), g => [strip(g, -ext(g), g.len + ext(g), -half(g), half(g))]); // 아스팔트
+    const dashes = (g, o, dash = 3, gap = 5) => { if (g.near > 150) return []; const out = []; for (let s0 = 0; s0 < g.len; s0 += dash + gap) out.push(strip(g, s0, Math.min(g.len, s0 + dash), o - .07, o + .07)); return out; };
+    layer(mixHex('#6b5a22', '#f2c230', dl), g => g.w >= 10 ? [strip(g, 0, g.len, -.2, -.08), strip(g, 0, g.len, .08, .2)] : []); // 가운데 노란 겹선
+    layer(mixHex('#5d5d5a', '#f4f4ef', dl), g => g.w >= 10 ? [...dashes(g, g.w / 4), ...dashes(g, -g.w / 4)] : g.w >= 7 ? dashes(g, 0) : []); // 흰 점선
     const blocks = list.map(b => ({ b, pts: b.footprint.map(local) })).map(o => ({ ...o, d: o.pts.reduce((s, p) => s + Math.hypot(p.x - eye.x, p.y - eye.y), 0) / o.pts.length })).sort((a, b) => b.d - a.d);
     // 외벽: 건물별 고정 색 + 해 쪽 면은 밝게, 반대쪽은 어둡게. 400m 이내는 층 띠, 250m 이내는 층마다 창(80m 이내는 창틀까지)을 그린다.
     // ponytail: 실제 외관 사진·재질 자료가 아니라 그럴듯한 표현일 뿐이다.
@@ -637,7 +663,7 @@ function drawRoom3d() {
   const clampD = (v, lo, hi) => Math.max(lo - v, 0, v - hi);
   // 바닥 접촉 그림자: 가구 밑이 어둡게 번져 바닥에 놓인 느낌(러그처럼 납작한 것은 빼고).
   ctx.save(); ctx.filter = 'blur(5px)'; ctx.fillStyle = `rgba(40,28,16,${(.14 + .12 * dl).toFixed(2)})`;
-  settings.furniture.forEach(f => { const spec = FURNITURE[f.type]; if (spec.h < .05) return;
+  settings.furniture.forEach(f => { const spec = sizeOf(f); if (spec.h < .05) return;
     path(partCorners({ x0: -spec.w / 2 - .03, x1: spec.w / 2 + .03, y0: -spec.d / 2 - .03, y1: spec.d / 2 + .03, cx: f.x, cy: f.y, rot: f.rot }).map(p => ({ ...p, z: .001 }))); ctx.fill(); });
   ctx.restore();
   // 면 밝기: 방 위·앞쪽 고정 조명(램버트) × 낮 밝기. 옆면은 아래로 갈수록 살짝 어둡게(바닥 근처 그늘).
@@ -733,7 +759,7 @@ function drawRoom3d() {
     sunDot();
   }
   ctx.fillStyle = '#173d46'; ctx.font = 'bold 12px sans-serif'; ctx.textAlign = 'left';
-  (inside ? ['방 안 시점 · 드래그/←→/Shift+휠: 제자리에서 고개 돌리기 · 휠/↑↓: 앞뒤', '벽 클릭: 창문 추가 · 창문·가구 드래그: 이동'] : ['위에서 보기 · 안쪽 벽 클릭: 창문 추가 · 창문·가구 드래그: 이동', '빈 곳 드래그: 회전 · 휠: 확대']).forEach((text, i) => ctx.fillText(text, 12, 20 + 15 * i));
+  (inside ? ['방 안 · 끌기: 둘러보기 · 휠: 앞뒤'] : ['위에서 보기 · 끌기: 회전 · 휠: 확대']).forEach((text, i) => ctx.fillText(text, 12, 20 + 15 * i));
   if (flowNote) { ctx.fillStyle = '#245f80'; `${REDUCE_MOTION ? '파란 화살표' : '바람 줄기'}: ${flowNote}`.split('\n').forEach((text, i) => ctx.fillText(text, 12, 53 + 16 * i)); }
 }
 // 바람 줄기 애니메이션: 3D 방 위에 겹친 캔버스(#room3dWind)에 그린다. 방 장면은 다시 그리지 않고 room3dCamera 투영만 쓴다.
@@ -953,8 +979,8 @@ function drawRoom(list, sun, floor) {
   // 가구: 윗면에 해가 들면 노랗게(닿는 몫만큼 진하게). 선택한 가구는 주황 테두리.
   // 낮은 가구(러그 등)부터 칠해 위에 놓인 가구가 보이게.
   const poly = pts => { ctx.beginPath(); pts.forEach((p, j) => { const q = xy(p); j ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); }); ctx.closePath(); };
-  settings.furniture.map((f, i) => i).sort((a, c) => FURNITURE[settings.furniture[a].type].h - FURNITURE[settings.furniture[c].type].h).forEach(i => {
-    const f = settings.furniture[i], spec = FURNITURE[f.type];
+  settings.furniture.map((f, i) => i).sort((a, c) => sizeOf(settings.furniture[a]).h - sizeOf(settings.furniture[c]).h).forEach(i => {
+    const f = settings.furniture[i], spec = { ...FURNITURE[f.type], ...sizeOf(f) };
     // 가구 밑 그림자(살짝 오른쪽 아래로 번짐), 그다음 위에서 보면 높은 부품이 위에 보이므로 낮은 것부터 칠한다.
     if (spec.h >= .05) { ctx.save(); ctx.shadowColor = 'rgba(40,28,16,.35)'; ctx.shadowBlur = 6; ctx.shadowOffsetX = 2; ctx.shadowOffsetY = 2;
       poly(partCorners({ x0: -spec.w / 2, x1: spec.w / 2, y0: -spec.d / 2, y1: spec.d / 2, cx: f.x, cy: f.y, rot: f.rot })); ctx.fillStyle = 'rgba(0,0,0,.08)'; ctx.fill(); ctx.restore(); }
@@ -987,6 +1013,10 @@ function drawRoom(list, sun, floor) {
     b.textContent = furnitureListOpen ? '접기' : `더보기 (${hidden}개)`; b.onclick = () => { furnitureListOpen = !furnitureListOpen; render(); };
     li.append(b); $('furnitureList').append(li); }
   $('rotateFurniture').disabled = $('deleteFurniture').disabled = selectedFurniture < 0;
+  // 선택한 가구 크기 칸: 선택이 없으면 잠그고, 입력 중인 칸은 덮어쓰지 않는다.
+  const pick = settings.furniture[selectedFurniture], size = pick && sizeOf(pick);
+  for (const k of ['w', 'd', 'h']) { const el = $('furniture' + k.toUpperCase()); el.disabled = !pick; if (document.activeElement !== el) el.value = pick ? size[k] : ''; }
+  $('resetFurnitureSize').disabled = !pick || !['w', 'd', 'h'].some(k => pick[k] != null);
   $('addFurniture').disabled = settings.furniture.length >= MAX_FURNITURE;
   lastRoom = { windows, strips, sun, list, floor, parts, shadows, furnitureNow }; drawRoom3d();
   ctx.strokeStyle = '#173d46'; ctx.lineWidth = 6; ctx.strokeRect(tl.x, tl.y, w, h);
@@ -1020,7 +1050,7 @@ const roomCanvas = $('room');
 roomCanvas.addEventListener('contextmenu', event => event.preventDefault());
 const roomPoint = event => { const { unit, width, height } = roomTransform; return { x: (event.offsetX - width / 2) / unit, y: -(event.offsetY - height / 2) / unit }; };
 // 겹친 가구 중에선 높은 가구(러그 위 침대 등)를 잡는다.
-const furnitureAt = p => settings.furniture.reduce((best, f, i) => insideFurniture(f, p) && (best < 0 || FURNITURE[f.type].h >= FURNITURE[settings.furniture[best].type].h) ? i : best, -1);
+const furnitureAt = p => settings.furniture.reduce((best, f, i) => insideFurniture(f, p) && (best < 0 || sizeOf(f).h >= sizeOf(settings.furniture[best]).h) ? i : best, -1);
 roomCanvas.addEventListener('pointerdown', event => {
   if (event.button !== 0) return; // 창문·가구 추가·이동은 왼쪽 버튼(터치·펜 포함)만
   if (!roomTransform) return;
@@ -1056,6 +1086,12 @@ $('addFurniture').addEventListener('click', () => {
   settings.furniture.push(freeSpot($('furnitureType').value, settings.furniture, room.width, room.depth)); // 겹쳐 쌓이지 않게 빈 자리에
   selectedFurniture = settings.furniture.length - 1; render();
 });
+for (const k of ['w', 'd', 'h']) $('furniture' + k.toUpperCase()).addEventListener('change', event => {
+  const f = settings.furniture[selectedFurniture], v = Number(event.target.value), [lo, hi] = FURNITURE_LIMITS[k]; if (!f || !Number.isFinite(v) || v <= 0) return;
+  f[k] = Math.round(Math.max(lo, Math.min(hi, v)) * 100) / 100; if (f[k] === FURNITURE[f.type][k]) delete f[k];
+  Object.assign(f, keepInside(f, room.width, room.depth)); render();
+});
+$('resetFurnitureSize').addEventListener('click', () => { const f = settings.furniture[selectedFurniture]; if (!f) return; delete f.w; delete f.d; delete f.h; Object.assign(f, keepInside(f, room.width, room.depth)); render(); });
 $('rotateFurniture').addEventListener('click', () => {
   const f = settings.furniture[selectedFurniture]; if (!f) return;
   Object.assign(f, keepInside({ ...f, rot: ((f.rot || 0) + 45) % 360 }, room.width, room.depth)); render();
@@ -1234,7 +1270,8 @@ async function initializeRealMap() {
           render();
         }
       },
-      onStatus(message) { status.textContent = message; }
+      onStatus(message) { status.textContent = message; },
+      onRoads(list) { roads = list; render(); }
     });
     $('neighborhood').closest('.neighborhood-panel').classList.add('real-map-ready');
     realMap.resize();

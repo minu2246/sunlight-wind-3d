@@ -10,7 +10,7 @@ const round = p => p && { x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) 
 
 export function encodeShare({ place, home, anchor, settings }) {
   const s = { roomWidth: +settings.roomWidth || undefined, roomDepth: +settings.roomDepth || undefined,
-    furniture: (settings.furniture || []).map(f => ({ type: f.type, x: Math.round(f.x * 100) / 100, y: Math.round(f.y * 100) / 100, rot: f.rot })),
+    furniture: (settings.furniture || []).map(f => ({ type: f.type, x: Math.round(f.x * 100) / 100, y: Math.round(f.y * 100) / 100, rot: f.rot, ...(f.w != null && { w: f.w }), ...(f.d != null && { d: f.d }), ...(f.h != null && { h: f.h }) })),
     rotation: +settings.rotation, floor: +settings.floor, minute: +settings.minute, date: settings.date, selectedWindow: settings.selectedWindow,
     windows: settings.windows.map(w => ({ wall: w.wall, width: w.width, height: w.height, sill: w.sill, offset: Math.round(w.offset * 100) / 100 })) };
   const state = { v: 1, p: { n: place.name, lat: place.lat, lon: place.lon, pnu: place.pnu || undefined }, h: round(home), a: round(anchor), s };
