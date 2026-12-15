@@ -47,13 +47,19 @@ test('마주 보는 벽의 창은 맞통풍, 한 벽뿐이면 단면 환기', ()
   assert.equal(roomVentilation([], [win('south')], south).kind, 'single');
 });
 
-test('실제 지도 바람 화살표는 바람이 오는 쪽에서 방을 향하고 지붕 위에 뜬다', async () => {
-  const { windArrow } = await import('../src/map3d.mjs');
+test('실제 지도 바람길은 바람이 오는 쪽에서 반대쪽으로 흐른다', async () => {
+  const { windLane, WIND_LANES } = await import('../src/map3d.mjs');
+  const sw = { k: 10, freq: .17, speed: 3.3 }; // 남서풍 → 북동쪽으로 흐름
+  const a = windLane(sw, WIND_LANES[10], -300), b = windLane(sw, WIND_LANES[10], 300);
+  assert.ok(a.x < 0 && a.y < 0 && b.x > 0 && b.y > 0);
+});
+
+test('건물 그림자는 해 반대쪽으로 높이/tan(고도)만큼 늘어난다', async () => {
+  const { shadowData } = await import('../src/map3d.mjs');
   const site = { latitude: 36.3, longitude: 127.3 };
-  const arrow = windArrow({ center: { x: 0, y: 0 } }, site, { k: 10, freq: .17, speed: 3.3 }, 20).features[0]; // 남서풍
-  const [tail, , , tip] = arrow.geometry.coordinates[0];
-  assert.ok(tail[0] < site.longitude && tail[1] < site.latitude); // 꼬리는 남서쪽
-  assert.ok(tip[0] < site.longitude && tip[0] > tail[0]); // 머리는 방 바로 앞(남서 12m)
-  assert.equal(arrow.properties.base, 28);
-  assert.equal(windArrow({ center: { x: 0, y: 0 } }, site, null).features.length, 0);
+  const box = { height: 10, footprint: [{ x: -5, y: -5 }, { x: 5, y: -5 }, { x: 5, y: 5 }, { x: -5, y: 5 }] };
+  const ring = shadowData([box], site, { azimuth: 180, altitude: 45 }).features[0].geometry.coordinates[0]; // 남쪽 해 → 북쪽으로 10m
+  const north = Math.max(...ring.map(p => p[1])), expected = site.latitude + 15 / 111320;
+  assert.ok(Math.abs(north - expected) < 2e-6, String(north - expected));
+  assert.equal(shadowData([box], site, { azimuth: 180, altitude: -3 }).features.length, 0); // 밤
 });

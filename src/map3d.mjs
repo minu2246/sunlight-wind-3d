@@ -37,17 +37,31 @@ export function windowLine(room, wall, site) {
   ] }, properties: {} };
 }
 
-// 주풍 화살표: 바람이 불어오는 쪽 약 110m에서 방 12m 앞까지, 내 건물 지붕보다 8m 위에 띄운 납작한 입체 화살표.
-// top은 wind.mjs prevailing()의 {k, freq, speed}(k: 16방위, 0 = 북).
-export function windArrow(room, site, top, roofHeight = 14) {
-  if (!top) return { type: 'FeatureCollection', features: [] };
+// 바람길: 주풍이 불어오는 쪽에서 동네를 가로지르는 ±350m 폭의 평행한 줄(35m 간격), 완만하게 굽이친다. top은 wind.mjs prevailing()의 {k, freq, speed}.
+// windLane(top, lane, s) = 바람길 lane의 s(m, −400~400, 바람이 가는 방향) 지점의 지역 좌표(m, 주소 지점 원점).
+export const WIND_LANES = Array.from({ length: 21 }, (_, i) => ({ offset: -350 + i * 35, amp: 6 + (i * 7) % 9, wave: 140 + (i * 37) % 90, phase: (i * 2.3) % 6.28 }));
+export function windLane(top, lane, s) {
   const from = direction(top.k * 22.5), u = { x: -from.x, y: -from.y }, n = { x: u.y, y: -u.x };
-  const at = (k, side = 0) => ({ x: room.center.x + from.x * k + n.x * side, y: room.center.y + from.y * k + n.y * side });
-  const shaft = 4, head = 12, neck = 12 + 26;
-  const ring = [at(110, shaft), at(neck, shaft), at(neck, head), at(12), at(neck, -head), at(neck, -shaft), at(110, -shaft), at(110, shaft)];
-  const base = (roofHeight ?? 14) + 8;
-  return { type: 'FeatureCollection', features: [{ type: 'Feature', properties: { base, top: base + 2 },
-    geometry: { type: 'Polygon', coordinates: [ring.map(p => toLongitudeLatitude(p, site))] } }] };
+  const side = lane.offset + lane.amp * Math.sin(s / lane.wave + lane.phase);
+  return { x: u.x * s + n.x * side, y: u.y * s + n.y * side };
+}
+
+// 건물 그림자: 해 반대쪽으로 높이/tan(태양고도)만큼 민 윤곽과 원래 윤곽을 감싼 볼록 껍질(평지 가정, 최대 800m).
+// ponytail: ㄱ·ㄷ자처럼 오목한 건물은 오목한 안쪽까지 그림자로 칠해지고, 경사지에서는 그림자 길이가 평지 기준이다. 정확히 하려면 변마다 사각형을 합친다.
+export function shadowData(buildings, site, sun) {
+  if (!sun || sun.altitude <= .5) return { type: 'FeatureCollection', features: [] };
+  const a = sun.azimuth * Math.PI / 180, length = Math.min(800, 1 / Math.tan(sun.altitude * Math.PI / 180));
+  const away = { x: -Math.sin(a) * length, y: -Math.cos(a) * length };
+  return { type: 'FeatureCollection', features: buildings.map(building => {
+    const h = building.height ?? 14, shifted = building.footprint.map(p => ({ x: p.x + away.x * h, y: p.y + away.y * h }));
+    const ring = hull([...building.footprint, ...shifted]);
+    return { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[...ring, ring[0]].map(p => toLongitudeLatitude(p, site))] } };
+  }) };
+}
+function hull(points) {
+  const p = [...points].sort((a, b) => a.x - b.x || a.y - b.y), cross = (o, a, b) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+  const half = list => { const out = []; for (const q of list) { while (out.length > 1 && cross(out.at(-2), out.at(-1), q) <= 0) out.pop(); out.push(q); } out.pop(); return out; };
+  return [...half(p), ...half([...p].reverse())];
 }
 
 export async function createRealMap({ container, onSelect, onStatus }) {
@@ -95,10 +109,14 @@ export async function createRealMap({ container, onSelect, onStatus }) {
   map.addLayer({ id: 'window-direction-line', source: 'window-direction', type: 'line', paint: {
     'line-color': '#e76131', 'line-width': 5, 'line-opacity': .95
   } });
-  map.addSource('wind-arrow', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
-  map.addLayer({ id: 'wind-arrow-3d', source: 'wind-arrow', type: 'fill-extrusion', paint: {
-    'fill-extrusion-color': '#2f7fa8', 'fill-extrusion-base': ['get', 'base'], 'fill-extrusion-height': ['get', 'top'], 'fill-extrusion-opacity': .85
-  } });
+  // 바람: 옅은 바람길 위로 꼬리가 사라지는 줄기가 흐른다(땅 위, 건물 사이로 보였다 가려졌다 한다).
+  map.addSource('wind-lanes', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+  map.addLayer({ id: 'wind-lanes-line', source: 'wind-lanes', type: 'line', layout: { 'line-cap': 'round' }, paint: { 'line-color': '#2f7fa8', 'line-width': 1.2, 'line-opacity': .18 } }, 'analysis-buildings-3d');
+  map.addSource('wind-flow', { type: 'geojson', lineMetrics: true, data: { type: 'FeatureCollection', features: [] } });
+  map.addLayer({ id: 'wind-flow-line', source: 'wind-flow', type: 'line', layout: { 'line-cap': 'round' }, paint: {
+    'line-width': ['interpolate', ['linear'], ['zoom'], 14, 2, 17, 4.5],
+    'line-gradient': ['interpolate', ['linear'], ['line-progress'], 0, 'rgba(36,110,160,0)', .6, 'rgba(36,110,160,.55)', 1, 'rgba(20,95,150,.95)']
+  } }, 'analysis-buildings-3d');
   map.on('click', 'analysis-buildings-3d', event => {
     const id = event.features?.[0]?.id;
     if (id !== undefined) onSelect(String(id), [event.lngLat.lng, event.lngLat.lat]);
@@ -106,11 +124,48 @@ export async function createRealMap({ container, onSelect, onStatus }) {
   map.on('mouseenter', 'analysis-buildings-3d', () => { map.getCanvas().style.cursor = 'pointer'; });
   map.on('mouseleave', 'analysis-buildings-3d', () => { map.getCanvas().style.cursor = ''; });
   onStatus('실제 지도 로딩 완료 · 드래그 회전, 마우스 휠 확대, 건물 클릭 선택 · 선택한 건물을 다시 클릭하면 그 외벽에 창문 배치');
+  const REDUCE_MOTION = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let wind = null, windSite = null, windFrame = 0, lastWind = '', lastShadow = '';
+  const lanePoints = (lane, a, b, steps) => Array.from({ length: steps + 1 }, (_, j) => toLongitudeLatitude(windLane(wind, lane, a + (b - a) * j / steps), windSite));
+  const windTick = now => {
+    windFrame = 0;
+    if (!wind || document.hidden) return;
+    const v = Math.max(25, wind.speed * 15), t = now / 1000; // 화면용 시간 압축: 실제 풍속 × 15
+    const features = [];
+    for (const [i, lane] of WIND_LANES.entries()) for (let c = 0; c < 2; c++) {
+      const head = (t * v * (.85 + (i % 4) * .08) + lane.phase * 130 + c * 400) % 800 - 400;
+      if (head > -340) features.push({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: lanePoints(lane, head - 60, head, 8) } });
+    }
+    map.getSource('wind-flow').setData({ type: 'FeatureCollection', features });
+    windFrame = requestAnimationFrame(windTick);
+  };
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && wind && !windFrame && !REDUCE_MOTION) windFrame = requestAnimationFrame(windTick); });
+  // 그림자는 한 장의 이미지로 칠한다: 한 경로에 모아 nonzero로 채우면 겹친 그림자가 합쳐져 겹친 곳만 진해지지 않는다. 지형 위에 덮인다.
+  const shadowCanvas = document.createElement('canvas');
+  const drawShadows = data => {
+    const rings = data.features.map(feature => feature.geometry.coordinates[0]);
+    if (!rings.length) { if (map.getLayer('building-shadows')) map.setLayoutProperty('building-shadows', 'visibility', 'none'); return; }
+    let w = Infinity, so = Infinity, ea = -Infinity, no = -Infinity;
+    for (const ring of rings) for (const [x, y] of ring) { w = Math.min(w, x); ea = Math.max(ea, x); so = Math.min(so, y); no = Math.max(no, y); }
+    const kx = Math.cos(so * Math.PI / 180), scale = 2048 / Math.max((ea - w) * kx, no - so);
+    shadowCanvas.width = Math.max(1, Math.ceil((ea - w) * kx * scale)); shadowCanvas.height = Math.max(1, Math.ceil((no - so) * scale));
+    const ctx = shadowCanvas.getContext('2d'); ctx.clearRect(0, 0, shadowCanvas.width, shadowCanvas.height); ctx.beginPath();
+    for (const ring of rings) ring.forEach(([x, y], j) => ctx[j ? 'lineTo' : 'moveTo']((x - w) / (ea - w) * shadowCanvas.width, (no - y) / (no - so) * shadowCanvas.height));
+    ctx.fillStyle = '#1b2230'; ctx.fill('nonzero');
+    const image = { url: shadowCanvas.toDataURL(), coordinates: [[w, no], [ea, no], [ea, so], [w, so]] };
+    if (!map.getSource('building-shadows')) {
+      map.addSource('building-shadows', { type: 'image', ...image });
+      map.addLayer({ id: 'building-shadows', source: 'building-shadows', type: 'raster', paint: { 'raster-opacity': .36, 'raster-fade-duration': 0 } }, 'wind-lanes-line');
+      // ponytail: 지형을 켜면 지면 그림이 캐시돼 이미지를 바꿔도 다시 그려지지 않는다. 불러온 뒤 투명도를 미세하게 바꿔 다시 그리게 한다(공개 API로 할 수 있는 방법).
+      let nudge = 0;
+      map.on('sourcedata', event => { if (event.sourceId === 'building-shadows' && event.isSourceLoaded) map.setPaintProperty('building-shadows', 'raster-opacity', (nudge ^= 1) ? .361 : .36); });
+    } else { map.getSource('building-shadows').updateImage(image); map.setLayoutProperty('building-shadows', 'visibility', 'visible'); }
+  };
   let lastSite = '';
   let lastBuildings = null;
   let lastHome = null;
   return {
-    sync({ buildings, site, homeId, room, wall, wind }) {
+    sync({ buildings, site, homeId, room, wall, wind: top, sun }) {
       const location = `${site.latitude},${site.longitude}`;
       if (location !== lastSite) {
         map.flyTo({ center: [site.longitude, site.latitude], zoom: 16.5, pitch: 60, bearing: map.getBearing(), duration: lastSite ? 900 : 0 });
@@ -121,8 +176,21 @@ export async function createRealMap({ container, onSelect, onStatus }) {
         map.setLayoutProperty('osm-buildings-3d', 'visibility', buildings ? 'none' : 'visible');
         lastBuildings = buildings; lastHome = homeId;
       }
-      const home = buildings?.find(building => building.id === homeId);
-      map.getSource('wind-arrow').setData(buildings && home ? windArrow(room, site, wind, home.height) : { type: 'FeatureCollection', features: [] });
+      const windKey = buildings && top ? `${location}:${top.k}:${top.speed}` : '';
+      if (windKey !== lastWind) {
+        lastWind = windKey; wind = windKey ? top : null; windSite = { ...site };
+        map.getSource('wind-lanes').setData({ type: 'FeatureCollection', features: wind ? WIND_LANES.map(lane => ({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: lanePoints(lane, -400, 400, 40) } })) : [] });
+        map.getSource('wind-flow').setData({ type: 'FeatureCollection', features: [] });
+        if (wind && REDUCE_MOTION) map.setPaintProperty('wind-lanes-line', 'line-opacity', .6);
+        if (wind && !windFrame && !REDUCE_MOTION) windFrame = requestAnimationFrame(windTick);
+      }
+      // 해: 그림자와 건물 면 조명을 같은 태양 방위·고도로 맞춘다. 해가 지면 그림자 없이 어둡게.
+      const shadowKey = buildings && sun ? `${location}:${sun.azimuth.toFixed(1)}:${sun.altitude.toFixed(1)}:${buildings.length}:${homeId}` : '';
+      if (shadowKey !== lastShadow) {
+        lastShadow = shadowKey;
+        drawShadows(shadowKey ? shadowData(buildings, site, sun) : { features: [] });
+        if (sun) map.setLight({ anchor: 'map', position: [1.5, sun.azimuth, Math.min(89, Math.max(0, 90 - sun.altitude))], intensity: sun.altitude > 0 ? .5 : .15, color: sun.altitude > 0 && sun.altitude < 12 ? '#ffd7a8' : '#ffffff' });
+      }
       map.getSource('window-direction').setData(buildings && homeId ? windowLine(room, wall, site) : { type: 'FeatureCollection', features: [] });
     },
     reset() { map.easeTo({ bearing: -35, pitch: 60, zoom: 16.5 }); },
