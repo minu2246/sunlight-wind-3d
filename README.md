@@ -3,11 +3,11 @@
 # ☀️ Sunlight & Wind 3D
 
 <p align="center">
-![Node.js](https://img.shields.io/badge/Node.js-22%2B-339933?logo=nodedotjs&logoColor=white)
-![JavaScript](https://img.shields.io/badge/JavaScript-ES_Modules-F7DF1E?logo=javascript&logoColor=white)
-![WebGL](https://img.shields.io/badge/3D-WebGL-990000?logo=webgl&logoColor=white)
-![MapLibre](https://img.shields.io/badge/MapLibre-GL_JS-396CB2?logo=maplibre&logoColor=white)
-![GeoJSON](https://img.shields.io/badge/GeoJSON-buildings-5B8C5A?logo=json&logoColor=white)
+<img src="https://img.shields.io/badge/Node.js-22%2B-339933?logo=nodedotjs&amp;logoColor=white" alt="Node.js" />
+<img src="https://img.shields.io/badge/JavaScript-ES_Modules-F7DF1E?logo=javascript&amp;logoColor=white" alt="JavaScript" />
+<img src="https://img.shields.io/badge/3D-WebGL-990000?logo=webgl&amp;logoColor=white" alt="WebGL" />
+<img src="https://img.shields.io/badge/MapLibre-GL_JS-396CB2?logo=maplibre&amp;logoColor=white" alt="MapLibre" />
+<img src="https://img.shields.io/badge/GeoJSON-buildings-5B8C5A?logo=json&amp;logoColor=white" alt="GeoJSON" />
 </p>
 
 > **주소를 검색해 주변 건물을 3D로 살펴보고, 내 방의 창문 방향과 건물 차폐를 바탕으로 직사광 가능 시간을 탐색하는 웹 시제품**
