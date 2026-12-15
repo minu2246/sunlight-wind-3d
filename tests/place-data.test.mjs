@@ -63,3 +63,23 @@ test('Overpass way와 multipolygon 관계를 닫힌 폴리곤만 Feature로 바�
   assert.deepEqual(geojson.features.map(f => [f.id, f.geometry.type]), [['way/1', 'Polygon'], ['relation/3', 'Polygon']]);
   assert.equal(geojson.features[0].properties['building:levels'], '3');
 });
+
+test('Terrarium 고도 타일을 직접 판독한다(PNG 해독·쌍선형 보간)', async () => {
+  const { deflateSync } = await import('node:zlib');
+  const { elevationAt } = await import('../src/place-data.mjs');
+  const chunk = (kind, body) => { const b = Buffer.alloc(12 + body.length); b.writeUInt32BE(body.length); b.write(kind, 4, 'latin1'); body.copy(b, 8); return b; };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(256, 0); ihdr.writeUInt32BE(256, 4); ihdr[8] = 8; ihdr[9] = 2;
+  const rows = Buffer.alloc(256 * (1 + 256 * 3));
+  for (let y = 0; y < 256; y++) {
+    rows[y * 769] = y % 2 ? 1 : 0; // Sub 필터 섞기
+    for (let x = 0; x < 256; x++) {
+      const h = 100 + x * .5 + 32768, v = [Math.floor(h / 256), Math.floor(h) % 256, Math.round((h % 1) * 256)], o = y * 769 + 1 + x * 3;
+      for (let c = 0; c < 3; c++) rows[o + c] = y % 2 ? (v[c] - (x ? [Math.floor((100 + (x - 1) * .5 + 32768) / 256), Math.floor(100 + (x - 1) * .5 + 32768) % 256, Math.round(((x - 1) * .5 % 1) * 256)][c] : 0) + 256) % 256 : v[c];
+    }
+  }
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]);
+  const fetcher = async () => ({ ok: true, arrayBuffer: async () => png });
+  // z0 타일 하나: 경도 0°는 x=128 픽셀 중앙 → 100 + 127.5×0.5 = 163.75 근처
+  const [h] = await elevationAt([[0, 0]], 0, { fetcher });
+  assert.ok(Math.abs(h - 163.75) < .3, String(h));
+});

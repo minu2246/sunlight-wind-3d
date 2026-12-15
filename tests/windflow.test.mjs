@@ -38,7 +38,8 @@ test('바람길은 바깥에서 창으로 들어와 방을 지나 바깥으로 �
   const setup = flowSetup([south, north], from, [2, 0]);
   const a = streamlines([south, north], setup, from, half, () => 5), b = streamlines([south, north], setup, from, half, () => 5);
   assert.equal(a.length, 5);
-  assert.deepEqual(a, b);
+  const round = v => JSON.stringify(v, (k, x) => typeof x === 'number' ? Math.round(x * 1e9) / 1e9 : x); // JIT에 따라 끝자리 1ulp가 달라질 수 있다
+  assert.equal(round(a), round(b));
   for (const line of a) {
     assert.ok(line.before[0].y < -2.5 && line.after.at(-1).y > 2.5); // 남쪽 바깥 → 북쪽 바깥
     assert.ok(line.inside.every(inside));

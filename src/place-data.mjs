@@ -1,3 +1,4 @@
+import { inflateSync } from 'node:zlib';
 import { summarizeWind } from './wind.mjs';
 // AltimeterCloud API는 AWS WAF 봇 검증 때문에 서버 요청에 HTTP 405(Human Verification)를 반환한다(2026-12-14 확인).
 // 대신 키가 필요 없는 OpenStreetMap 서비스(Nominatim, Overpass)를 쓴다.
@@ -131,42 +132,82 @@ async function vworldBuildings(latitude, longitude, key, options) {
     truncated: info.truncated, count: features.length, source: 'vworld-lt_c_bldginfo' };
 }
 
-// 지형: Open-Meteo Elevation API(Copernicus DEM, 약 90m 격자, 키 불필요). 주소 지점 지반고를 0으로 두고
-// 건물마다 윤곽 중심의 지반고 차(base)를, 10° 방위마다 500m~7km 지형 단면(horizon)을 붙인다.
-// 무료 한도(분당 약 600지점) 때문에 건물 중심은 약 90m 격자(DEM 해상도)로 묶어 한 번만 묻는다.
-// ponytail: 90m 격자 표면모델이라 건물·나무가 일부 섞이고 골목 단위 경사는 뭉개진다. 정밀하게 하려면 국토지리정보원 5m DEM으로 교체.
-const ELEVATION = 'https://api.open-meteo.com/v1/elevation';
-// 해는 우리나라에서 방위 약 55°~305° 안에서만 뜨고 지므로 북쪽 방위는 묻지 않고, 그만큼 거리를 촘촘하게 잡는다.
-// ponytail: 산꼭대기가 표본 사이에 끼면 몇 m 낮게 잡힌다(2.5km 앞에서 약 0.3°). 더 정확히 하려면 방위·거리 표본을 늘리고 한도에 맞춰 나눠 요청.
-export const HORIZON_STEPS = [500, 700, 900, 1100, 1350, 1600, 1900, 2200, 2550, 2900, 3400, 4000, 4800, 6000];
-const SUN_AZIMUTH = az => az >= 50 && az <= 310;
-async function elevations(points, options) {
-  const chunks = [];
-  for (let i = 0; i < points.length; i += 100) chunks.push(points.slice(i, i + 100));
-  const values = await Promise.all(chunks.map(async chunk => {
-    const lat = chunk.map(p => p[0].toFixed(5)).join(','), lon = chunk.map(p => p[1].toFixed(5)).join(',');
-    const data = await provider(`${ELEVATION}?latitude=${lat}&longitude=${lon}`, `elevation:${lat}:${lon}`, options);
-    if (!Array.isArray(data.elevation) || data.elevation.length !== chunk.length) throw new Error('고도 응답 형식이 올바르지 않습니다.');
-    return data.elevation.map(Number);
-  }));
-  return values.flat();
+// 지형: 실제 지도 3D와 같은 AWS 공개 Terrarium 고도 타일(Tilezen, 키 불필요, 우리나라는 SRTM 약 30m)을 서버에서 직접 읽는다.
+// 주소 지점 지반고를 0으로 두고 건물마다 윤곽 중심의 지반고 차(base)를, 5° 방위마다 200m~6km 지형 단면(horizon)을 붙인다.
+// 화면에 보이는 지형과 일조 계산 지형이 같은 자료다. 고도 = R×256 + G + B/256 − 32768 (m), 이웃 4픽셀 쌍선형 보간.
+// ponytail: 30m 표면모델이라 골목 단위 경사·옹벽은 뭉개진다. 정밀하게 하려면 국토지리정보원 5m DEM으로 교체.
+const TERRARIUM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium';
+const tiles = new Map(); // 타일 캐시(서버 메모리): 'z/x/y' → Promise<Float32Array 256×256>
+function decodePng(buffer) {
+  if (buffer.readUInt32BE(0) !== 0x89504e47) throw new Error('고도 타일이 PNG가 아닙니다.');
+  let pos = 8, width = 0, height = 0, type = 0; const data = [];
+  while (pos < buffer.length) {
+    const len = buffer.readUInt32BE(pos), kind = buffer.toString('latin1', pos + 4, pos + 8), body = buffer.subarray(pos + 8, pos + 8 + len);
+    if (kind === 'IHDR') { width = body.readUInt32BE(0); height = body.readUInt32BE(4); type = body[9]; if (body[8] !== 8 || body[12]) throw new Error('지원하지 않는 PNG 형식입니다.'); }
+    if (kind === 'IDAT') data.push(body);
+    if (kind === 'IEND') break;
+    pos += 12 + len;
+  }
+  const bpp = { 2: 3, 6: 4 }[type]; if (!bpp) throw new Error('지원하지 않는 PNG 색 형식입니다.');
+  const raw = inflateSync(Buffer.concat(data)), row = width * bpp, out = new Uint8Array(row * height);
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (row + 1)], src = y * (row + 1) + 1, dst = y * row;
+    for (let i = 0; i < row; i++) {
+      const a = i >= bpp ? out[dst + i - bpp] : 0, b = y ? out[dst - row + i] : 0, c = y && i >= bpp ? out[dst - row + i - bpp] : 0;
+      const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+      out[dst + i] = raw[src + i] + [0, a, b, (a + b) >> 1, pa <= pb && pa <= pc ? a : pb <= pc ? b : c][filter];
+    }
+  }
+  const heights = new Float32Array(width * height);
+  for (let i = 0; i < heights.length; i++) heights[i] = out[i * bpp] * 256 + out[i * bpp + 1] + out[i * bpp + 2] / 256 - 32768;
+  return heights;
 }
+function tile(z, x, y, { fetcher = fetch } = {}) {
+  const key = `${z}/${x}/${y}`;
+  if (!tiles.has(key)) {
+    const job = (async () => {
+      const response = await fetcher(`${TERRARIUM}/${key}.png`, { signal: AbortSignal.timeout(15000) });
+      if (!response.ok) throw new Error(`고도 타일 응답 ${response.status}`);
+      return decodePng(Buffer.from(await response.arrayBuffer()));
+    })();
+    tiles.set(key, job); job.catch(() => tiles.delete(key));
+    if (tiles.size > 400) tiles.delete(tiles.keys().next().value);
+  }
+  return tiles.get(key);
+}
+export async function elevationAt(points, zoom, options) {
+  const n = 2 ** zoom;
+  const pixels = points.map(([lat, lon]) => {
+    const r = lat * Math.PI / 180;
+    return [(lon + 180) / 360 * n * 256 - .5, (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * n * 256 - .5];
+  });
+  const need = new Set();
+  for (const [px, py] of pixels) for (const dx of [0, 1]) for (const dy of [0, 1]) need.add(`${Math.floor((Math.floor(px) + dx) / 256)}/${Math.floor((Math.floor(py) + dy) / 256)}`);
+  const loaded = new Map(await Promise.all([...need].map(async k => [k, await tile(zoom, ...k.split('/').map(Number), options)])));
+  const at = (x, y) => loaded.get(`${Math.floor(x / 256)}/${Math.floor(y / 256)}`)[(y % 256) * 256 + (x % 256)];
+  return pixels.map(([px, py]) => {
+    const x = Math.floor(px), y = Math.floor(py), fx = px - x, fy = py - y;
+    return at(x, y) * (1 - fx) * (1 - fy) + at(x + 1, y) * fx * (1 - fy) + at(x, y + 1) * (1 - fx) * fy + at(x + 1, y + 1) * fx * fy;
+  });
+}
+// 해는 우리나라에서 방위 약 55°~305° 안에서만 뜨고 지므로 북쪽 방위는 계산하지 않는다. 타일을 한 번 받으면 표본 수는 비용이 없어 촘촘하게 잡는다.
+export const HORIZON_STEPS = Array.from({ length: 59 }, (_, i) => 200 + i * 100); // 200m~6km, 100m 간격
+const AZIMUTH_STEP = 5, SUN_AZIMUTH = az => az >= 50 && az <= 310;
 async function withTerrain(result, latitude, longitude, options) {
   try {
     const m = 111_320, cos = Math.cos(latitude * Math.PI / 180);
-    const cell = ([lat, lon]) => `${Math.round(lat / .0008)}:${Math.round(lon / .001)}`;
-    const keys = result.geojson.features.map(f => { const [lon, lat] = ringCenter(f.geometry); return cell([lat || latitude, lon || longitude]); });
-    const cells = [...new Set(keys)], centers = cells.map(k => { const [a, b] = k.split(':').map(Number); return [a * .0008, b * .001]; });
+    const centers = result.geojson.features.map(f => { const [lon, lat] = ringCenter(f.geometry); return [lat || latitude, lon || longitude]; });
     const ray = [];
-    for (let az = 0; az < 360; az += 10) if (SUN_AZIMUTH(az)) for (const d of HORIZON_STEPS)
+    for (let az = 0; az < 360; az += AZIMUTH_STEP) if (SUN_AZIMUTH(az)) for (const d of HORIZON_STEPS)
       ray.push([latitude + d * Math.cos(az * Math.PI / 180) / m, longitude + d * Math.sin(az * Math.PI / 180) / (m * cos)]);
-    const values = await elevations([[latitude, longitude], ...centers, ...ray], options);
-    if (values.some(v => !Number.isFinite(v))) throw new Error('고도 값이 비어 있습니다.');
-    const ground = values[0], rest = values.slice(1 + centers.length);
-    const features = result.geojson.features.map((f, i) => ({ ...f, properties: { ...f.properties, base: values[1 + cells.indexOf(keys[i])] - ground } }));
+    // 주소·건물은 z15(픽셀 약 4m, 자료 약 30m), 6km 단면은 z13(픽셀 약 15m)로 읽어 타일 수를 줄인다.
+    const [near, far] = await Promise.all([elevationAt([[latitude, longitude], ...centers], 15, options), elevationAt(ray, 13, options)]);
+    if ([...near, ...far].some(v => !Number.isFinite(v))) throw new Error('고도 값이 비어 있습니다.');
+    const ground = near[0];
+    const features = result.geojson.features.map((f, i) => ({ ...f, properties: { ...f.properties, base: Math.round((near[1 + i] - ground) * 10) / 10 } }));
     let next = 0;
-    const horizon = Array.from({ length: 36 }, (_, k) => SUN_AZIMUTH(k * 10) ? HORIZON_STEPS.map(d => ({ d, h: rest[next++] - ground })) : []);
-    return { ...result, geojson: { ...result.geojson, features }, terrain: { ground, horizon, source: 'open-meteo-copernicus-dem90' } };
+    const horizon = Array.from({ length: 360 / AZIMUTH_STEP }, (_, k) => SUN_AZIMUTH(k * AZIMUTH_STEP) ? HORIZON_STEPS.map(d => ({ d, h: far[next++] - ground })) : []);
+    return { ...result, geojson: { ...result.geojson, features }, terrain: { ground: Math.round(ground * 10) / 10, horizon, source: 'aws-terrarium-srtm30' } };
   } catch (error) {
     return { ...result, terrain: null, terrainError: error.message };
   }
