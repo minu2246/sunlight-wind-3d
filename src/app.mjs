@@ -439,7 +439,7 @@ function drawRoom3d() {
           if (dist < 80) { ctx.strokeStyle = tint(facade, k * .7); ctx.stroke(); } // 가까우면 창틀
         });
       });
-      path(pts.map(p => ({ ...p, z: top }))); ctx.fillStyle = mixHex('#2a2d30', '#a9aba5', dl); ctx.fill(); ctx.strokeStyle = '#8f918b'; ctx.stroke();
+      path(pts.map(p => ({ ...p, z: top }))); ctx.fillStyle = mixHex('#2a2d30', '#a9aba5', dl); ctx.fill(); // 옥상: 테두리 없이 면만
     }
   }
   const surfaces = [
