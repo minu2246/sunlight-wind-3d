@@ -22,8 +22,12 @@ export const FURNITURE = {
 export const MAX_FURNITURE = 20;
 
 // 가구가 바닥에서 차지하는 범위(돌린 가구를 감싸는 축 정렬 상자).
+// 가구 크기: 사용자가 바꾼 값(item.w·d·h)이 있으면 그것, 없으면 종류 기본값.
+export const FURNITURE_LIMITS = { w: [.2, 4], d: [.2, 4], h: [.01, 2.6] };
+export const sizeOf = item => { const spec = FURNITURE[item.type]; return { w: item.w ?? spec.w, d: item.d ?? spec.d, h: item.h ?? spec.h }; };
+
 export function furnitureBox(item) {
-  const spec = FURNITURE[item.type], a = (item.rot || 0) * Math.PI / 180, c = Math.abs(Math.cos(a)), s = Math.abs(Math.sin(a));
+  const spec = sizeOf(item), a = (item.rot || 0) * Math.PI / 180, c = Math.abs(Math.cos(a)), s = Math.abs(Math.sin(a));
   const r6 = v => Math.round(v * 1e6) / 1e6, w = r6(spec.w * c + spec.d * s), d = r6(spec.w * s + spec.d * c);
   return { x0: item.x - w / 2, x1: item.x + w / 2, y0: item.y - d / 2, y1: item.y + d / 2, h: spec.h };
 }
@@ -121,9 +125,13 @@ const LOCAL = {
     ...[-d / 2 - .04, d / 2].map(v => B(-w / 2 + .03, w / 2 - .03, v, v + .04, 0, .006, '#efe6d8'))]
 };
 export function furnitureParts(item) {
-  const spec = FURNITURE[item.type], make = { bed1: LOCAL.bed, bed2: LOCAL.bed }[item.type] || LOCAL[item.type];
+  const base = FURNITURE[item.type], { w, d, h } = sizeOf(item), make = { bed1: LOCAL.bed, bed2: LOCAL.bed }[item.type] || LOCAL[item.type];
+  // 가로·세로는 디자인 함수에 넘기고(크기를 안 받는 화분은 비율로 늘림), 높이는 모든 부품을 h/기본 높이 비율로 늘린다.
+  // 디자인에 고정 치수(베개 위치 등)가 있어 너무 작게 줄이면 부품이 가구 밖으로 나간다. 그때는 기본 크기 디자인을 비율로 늘이고 줄인다.
+  let raw = make(w, d), su = 1, sv = 1; const sz = h / base.h;
+  if (!make.length || raw.some(([x0, x1, y0, y1]) => x0 < -w / 2 - .06 || x1 > w / 2 + .06 || y0 < -d / 2 - .06 || y1 > d / 2 + .06)) { raw = make(base.w, base.d); su = w / base.w; sv = d / base.d; }
   // 부품의 x0~y1은 가구 중심(cx, cy) 기준 가구 쪽 좌표(u, v). rot만큼 시계 방향으로 돌려 놓인다(geometry.rayHitsBox가 이 형태를 안다).
-  return make(spec.w, spec.d).map(([x0, x1, y0, y1, z0, h, color, flags]) => ({ x0, x1, y0, y1, z0, h, color, main: flags.includes('m'), cyl: flags.includes('c'), face: flags.match(/[flr]/)?.[0] ?? null, cx: item.x, cy: item.y, rot: item.rot || 0 }));
+  return raw.map(([x0, x1, y0, y1, z0, z1, color, flags]) => ({ x0: x0 * su, x1: x1 * su, y0: y0 * sv, y1: y1 * sv, z0: z0 * sz, h: z1 * sz, color, main: flags.includes('m'), cyl: flags.includes('c'), face: flags.match(/[flr]/)?.[0] ?? null, cx: item.x, cy: item.y, rot: item.rot || 0 }));
 }
 // 부품 좌표(u, v) → 방 좌표.
 export function partPoint(b, u, v) {
@@ -136,7 +144,7 @@ export const partCorners = b => (b.cyl ? Array.from({ length: 12 }, (_, k) => { 
   : [[b.x0, b.y0], [b.x1, b.y0], [b.x1, b.y1], [b.x0, b.y1]]).map(([u, v]) => partPoint(b, u, v));
 // 방 좌표 점이 가구 바닥 범위 안인지(돌린 가구도).
 export function insideFurniture(item, p) {
-  const spec = FURNITURE[item.type], a = (item.rot || 0) * Math.PI / 180, c = Math.cos(a), s = Math.sin(a), dx = p.x - item.x, dy = p.y - item.y;
+  const spec = sizeOf(item), a = (item.rot || 0) * Math.PI / 180, c = Math.cos(a), s = Math.sin(a), dx = p.x - item.x, dy = p.y - item.y;
   return Math.abs(dx * c - dy * s) <= spec.w / 2 && Math.abs(dx * s + dy * c) <= spec.d / 2;
 }
 
@@ -161,5 +169,7 @@ export function freeSpot(type, others, width, depth) {
 export function sanitizeFurniture(list) {
   if (!Array.isArray(list)) return [];
   return list.slice(0, MAX_FURNITURE).filter(f => f && FURNITURE[f.type] && Number.isFinite(Number(f.x)) && Number.isFinite(Number(f.y)) && Math.abs(f.x) < 20 && Math.abs(f.y) < 20)
-    .map(f => ({ type: f.type, x: Number(f.x), y: Number(f.y), rot: Number.isFinite(Number(f.rot)) ? ((Math.round(Number(f.rot) / 45) * 45) % 360 + 360) % 360 : 0 }));
+    .map(f => { const out = { type: f.type, x: Number(f.x), y: Number(f.y), rot: Number.isFinite(Number(f.rot)) ? ((Math.round(Number(f.rot) / 45) * 45) % 360 + 360) % 360 : 0 };
+      for (const [k, [lo, hi]] of Object.entries(FURNITURE_LIMITS)) { const v = Number(f[k]); if (f[k] != null && Number.isFinite(v)) out[k] = Math.round(Math.max(lo, Math.min(hi, v)) * 100) / 100; } // 사용자가 바꾼 크기
+      return out; });
 }

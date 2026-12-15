@@ -66,3 +66,4 @@ details.howto.guide>summary:hover{background:#ffe9c4}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 .room-tools input{padding:8px 9px;border:1px solid #d7e1df;font:inherit;margin-top:4px;background:#fff}
 .room-tools select{margin-top:4px;padding:8px 9px}
+.furniture-size{display:inline-flex;gap:8px;align-items:end;padding-left:12px;border-left:1px solid var(--line)}.furniture-size input{width:64px}
