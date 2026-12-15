@@ -1,5 +1,5 @@
 import { WALLS, add, scale, direction, rotate, windowPosition, windowBearing, rectangle, directSunAt, firstBuildingHit, rad, floorPatch, projectAlong, exitPoint, lightReach, skyFactor, sunReaches, convexHull, rayHitsBox } from './geometry.mjs';
-import { FURNITURE, MAX_FURNITURE, furnitureBox, furnitureParts, partPoint, partCorners, insideFurniture, keepInside, sanitizeFurniture } from './furniture.mjs';
+import { FURNITURE, MAX_FURNITURE, freeSpot, furnitureBox, furnitureParts, partPoint, partCorners, insideFurniture, keepInside, sanitizeFurniture } from './furniture.mjs';
 import { solarPosition, dailyIntervals, solsticeVerdict } from './solar.mjs';
 import { normalizeBuildings, estimateMissingHeights, geojsonCenter, pickHomeBuilding, toLocal, wallAnchor, wallHit } from './geodata.mjs';
 import { fitCamera, drawNeighborhood, pointInPolygon, PYEONG, polygonArea, cornersOutside } from './neighborhood3d.mjs';
@@ -974,7 +974,8 @@ function drawRoom(list, sun, floor) {
     const lit = daySamples.filter(s => furnitureLit(parts, i, s.toSun, s.openings) >= 1 / 9).map(s => s.minute), spans = [];
     for (const m of lit) { const last = spans[spans.length - 1]; if (last && m - last.end <= 10) last.end = m + 10; else spans.push({ start: m, end: m + 10 }); }
     const total = spans.reduce((t, s) => t + s.end - s.start, 0), li = document.createElement('li');
-    li.innerHTML = `<strong>${FURNITURE[f.type].name}</strong> · ${furnitureNow[i] > 0 ? `<span class="lit">지금 햇빛 듦(윗면 ${Math.round(furnitureNow[i] * 100)}%)</span>` : '지금 직사광 없음'} · 오늘 ${spans.length ? `${spans.map(s => `${formatMinute(s.start)}–${formatMinute(Math.min(s.end, 1435))}`).join(', ')} (${Math.floor(total / 60) ? `${Math.floor(total / 60)}시간 ` : ''}${total % 60}분)` : '직사광 없음'}`;
+    const same = settings.furniture.filter(g => g.type === f.type).length, nth = settings.furniture.slice(0, i + 1).filter(g => g.type === f.type).length;
+    li.innerHTML = `<strong>${FURNITURE[f.type].name}${same > 1 ? ` ${nth}` : ''}</strong> · ${furnitureNow[i] > 0 ? `<span class="lit">지금 햇빛 듦(윗면 ${Math.round(furnitureNow[i] * 100)}%)</span>` : '지금 직사광 없음'} · 오늘 ${spans.length ? `${spans.map(s => `${formatMinute(s.start)}–${formatMinute(Math.min(s.end, 1435))}`).join(', ')} (${Math.floor(total / 60) ? `${Math.floor(total / 60)}시간 ` : ''}${total % 60}분)` : '직사광 없음'}`;
     if (i === selectedFurniture) li.style.fontWeight = '600';
     if (i >= FURNITURE_SHOWN && i !== selectedFurniture) li.className = 'extra'; // 접었을 때 숨김(선택한 가구는 늘 보임)
     return li;
@@ -1052,7 +1053,7 @@ for (const id of ['roomWidth', 'roomDepth']) $(id).addEventListener('change', ()
 for (const [type, spec] of Object.entries(FURNITURE)) $('furnitureType').add(new Option(`${spec.name} ${spec.w}×${spec.d}m`, type));
 $('addFurniture').addEventListener('click', () => {
   if (settings.furniture.length >= MAX_FURNITURE) return;
-  settings.furniture.push(keepInside({ type: $('furnitureType').value, x: 0, y: 0, rot: 0 }, room.width, room.depth));
+  settings.furniture.push(freeSpot($('furnitureType').value, settings.furniture, room.width, room.depth)); // 겹쳐 쌓이지 않게 빈 자리에
   selectedFurniture = settings.furniture.length - 1; render();
 });
 $('rotateFurniture').addEventListener('click', () => {
