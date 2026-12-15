@@ -523,7 +523,9 @@ function setupFlow(windows, list, floor) {
   const speeds = results.map((r, i) => r.sectors[k].cos > 0 ? outside[i] * r.sectors[k].factor : 0);
   const setup = flowSetup(wins, from, speeds), half = { W: room.width / 2, D: room.depth / 2, H: ROOM_HEIGHT };
   const fast = Math.max(0, ...speeds);
-  flowNote = !setup.inlets.length ? `${name}\n창들이 바람을 등지거나 비껴 있어 직접 들어오지 않습니다 · 창밖 흐름만 표시`
+  // 바람을 등진 창(바람이 창 정면에서 80° 넘게 뒤쪽에서 옴)은 창밖 흐름도 그리지 않는다. 그리면 집에서 바람을 내보내는 것처럼 보인다.
+  const leeward = w => { const n = direction(WALLS[w.wall]); return n.x * from.x + n.y * from.y < -.17; };
+  flowNote = !setup.inlets.length ? `${name}\n${wins.every(leeward) ? '창들이 모두 바람을 등지고 있어 바람이 직접 들어오지 않습니다' : '창들이 바람을 등지거나 비껴 있어 직접 들어오지 않습니다 · 옆으로 스치는 흐름만 표시'}`
     : `${name}\n창 높이 ${fast.toFixed(1)}m/s → 방 안 약 ${(fast * .4).toFixed(1)}m/s · ${setup.outlets.length ? '맞은편 창으로 빠지는 맞통풍' : '반대쪽 창이 없어 같은 창으로 드나드는 한쪽 환기'}`;
   if (REDUCE_MOTION) return startFlow();
   const openings = wins.map(w => { const a = roomLocal(w, -w.width / 2), b = roomLocal(w, w.width / 2); return [{ ...a, z: w.sill }, { ...b, z: w.sill }, { ...b, z: w.sill + w.height }, { ...a, z: w.sill + w.height }]; });
@@ -533,7 +535,7 @@ function setupFlow(windows, list, floor) {
       return { pts, lens, len: lens.at(-1), sIn: lengths(line.before).at(-1), sOut: lens.at(-1) - lengths(line.after).at(-1), v: line.inlet.speed };
     });
   const inletSet = new Set(setup.inlets.map(x => x.i));
-  for (const [i, w] of wins.entries()) if (!inletSet.has(i)) for (const pts of passBy(w, from)) {
+  for (const [i, w] of wins.entries()) if (!inletSet.has(i) && !leeward(w)) for (const pts of passBy(w, from)) {
     const lens = lengths(pts);
     lines.push({ pts, lens, len: lens.at(-1), sIn: Infinity, sOut: Infinity, v: Math.max(.6, outside[i] * .6) }); // 바람 그늘 쪽은 약하게
   }
