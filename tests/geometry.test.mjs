@@ -95,3 +95,11 @@ test('지형 단면과 건물 바닥 높이 차를 직사광 판정에 반영한
   assert.equal(directSunAt({ room, wall: 'south', sun, buildings: [low] }).possible, true);
   assert.equal(directSunAt({ room, wall: 'south', sun, buildings: [{ ...low, base: 4 }] }).possible, false); // 언덕 위 4m
 });
+
+test('햇빛이 방 안 바닥으로 들어오는 깊이', async () => {
+  const { lightReach } = await import('../src/geometry.mjs');
+  const a = { x: -.4, y: -2.5 }, b = { x: .4, y: -2.5 }; // 6×5m 방 남쪽 벽, 창턱 0.95m·윗변 2.15m
+  assert.ok(Math.abs(lightReach('south', a, b, .95, 2.15, 172.3, 29.9, 6, 5).reach - 3.7) < .05); // 동지 정오 대전
+  assert.ok(Math.abs(lightReach('south', a, b, .95, 2.15, 149.3, 75.4, 6, 5).reach - .48) < .05); // 하지 정오
+  assert.deepEqual(lightReach('south', a, b, .95, 2.15, 180, 10, 6, 5), { reach: 5, capped: true }); // 낮은 해 → 맞은편 벽
+});

@@ -1,4 +1,4 @@
-import { WALLS, add, scale, direction, rotate, windowPosition, windowBearing, rectangle, directSunAt, firstBuildingHit, rad, floorPatch, projectAlong, exitPoint } from './geometry.mjs';
+import { WALLS, add, scale, direction, rotate, windowPosition, windowBearing, rectangle, directSunAt, firstBuildingHit, rad, floorPatch, projectAlong, exitPoint, lightReach } from './geometry.mjs';
 import { solarPosition, dailyIntervals, solsticeVerdict } from './solar.mjs';
 import { normalizeBuildings, estimateMissingHeights, geojsonCenter, pickHomeBuilding, toLocal, wallAnchor, wallHit } from './geodata.mjs';
 import { fitCamera, drawNeighborhood, pointInPolygon } from './neighborhood3d.mjs';
@@ -490,7 +490,12 @@ function drawRoom3d() {
     const corners = quad(run.win, run.a, run.b), mid = corners.reduce((m, p) => ({ x: m.x + p.x / 4, y: m.y + p.y / 4, z: m.z + p.z / 4 }), { x: 0, y: 0, z: 0 });
     const far = exitPoint(mid, light, W, D), [p0] = screen([mid]), [p1] = screen([far]);
     const glow = p0 && p1 ? ctx.createLinearGradient(p0.x, p0.y, p1.x, p1.y) : null;
-    if (glow) { glow.addColorStop(0, 'rgba(255,226,150,.34)'); glow.addColorStop(1, 'rgba(255,214,120,.08)'); }
+    // 눈이 빛기둥 안에 있으면(눈에서 해 쪽으로 거슬러 가면 이 창 조각을 지나면) 옆면이 화면을 덮으므로 옅게 그린다.
+    const axis = run.win.wall === 'north' || run.win.wall === 'south' ? 'y' : 'x', other = axis === 'y' ? 'x' : 'y', t = light[axis] ? (eye[axis] - run.a[axis]) / light[axis] : -1;
+    const back = { [axis]: run.a[axis], [other]: eye[other] - light[other] * t, z: eye.z - light.z * t };
+    const inBeam = t > 0 && back.z >= run.win.sill && back.z <= run.win.sill + run.win.height && back[other] >= Math.min(run.a[other], run.b[other]) && back[other] <= Math.max(run.a[other], run.b[other]);
+    const k = inBeam ? .3 : 1;
+    if (glow) { glow.addColorStop(0, `rgba(255,226,150,${(.34 * k).toFixed(3)})`); glow.addColorStop(1, `rgba(255,214,120,${(.08 * k).toFixed(3)})`); }
     corners.forEach((p, i) => {
       const q = corners[(i + 1) % 4], edge = [];
       for (let k = SAMPLES; k >= 0; k--) { const t = k / SAMPLES; edge.push(exitPoint({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t, z: p.z + (q.z - p.z) * t }, light, W, D)); }
@@ -730,13 +735,11 @@ function drawRoom(list, sun, floor) {
   ctx.strokeStyle = '#b95f25'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(c.x - n.x * 12, c.y + n.y * 12); ctx.lineTo(c.x + n.x * 12, c.y - n.y * 12); ctx.stroke();
   ctx.fillStyle = '#b95f25'; ctx.fillText('N', c.x + n.x * 20, c.y - n.y * 20 + 4);
   const sel = windows[settings.selectedWindow];
-  // 빛이 창 벽에서 바닥을 따라 가장 깊이 닿는 거리(창 윗변으로 들어온 빛이 가장 멀리 간다). 맞은편 벽에 닿으면 방 깊이까지.
-  const inward = { south: p => p.y + room.depth / 2, north: p => room.depth / 2 - p.y, east: p => room.width / 2 - p.x, west: p => p.x + room.width / 2 };
-  const reach = strips.length && sun.altitude > 0 ? Math.max(...strips.map(({ win, a, b }) => {
-    const depth = win.wall === 'north' || win.wall === 'south' ? room.depth : room.width;
-    return Math.min(depth, Math.max(...floorPatch(a, b, win.sill, win.sill + win.height, sun.azimuth - room.rotation, sun.altitude).map(inward[win.wall])));
-  })) : 0;
-  $('roomText').textContent = `창문 ${windows.length}개 · 선택: ${labelBearing(windowBearing(room, sel.wall))} 벽 폭 ${sel.width}m · 지금 햇빛이 드는 창문 ${sun.altitude > 0 ? litWindows : 0}개${reach ? ` · 햇빛이 창에서 바닥으로 최대 ${reach.toFixed(1)}m 안쪽까지 들어옴` : ''}`;
+  // 빛이 창 벽에서 바닥을 따라 가장 깊이 닿는 곳. 맞은편 벽에 닿는 창이 하나라도 있으면 그렇게 알린다.
+  const reaches = sun.altitude > 0 ? strips.map(({ win, a, b }) => lightReach(win.wall, a, b, win.sill, win.sill + win.height, sun.azimuth - room.rotation, sun.altitude, room.width, room.depth)) : [];
+  const reachText = !reaches.length ? '' : reaches.some(r => r.capped) ? ' · 햇빛이 방을 가로질러 맞은편 벽까지 닿음'
+    : ` · 햇빛이 창에서 바닥으로 최대 ${Math.max(...reaches.map(r => r.reach)).toFixed(1)}m 안쪽까지 들어옴`;
+  $('roomText').textContent = `창문 ${windows.length}개 · 선택: ${labelBearing(windowBearing(room, sel.wall))} 벽 폭 ${sel.width}m · 지금 햇빛이 드는 창문 ${sun.altitude > 0 ? litWindows : 0}개${reachText}`;
   $('deleteWindow').disabled = windows.length < 2;
 }
 function roomHit(event) {

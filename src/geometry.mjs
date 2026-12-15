@@ -89,6 +89,15 @@ export function floorPatch(a, b, sill, top, sunAzimuth, altitude) {
   return [at(a, sill), at(b, sill), at(b, top), at(a, top)];
 }
 
+// 창문 조각(a–b, 창턱 sill~윗변 top)으로 든 햇빛이 창 벽에서 바닥을 따라 얼마나 깊이 들어오는지(m). 창 윗변으로 든 빛이 가장 멀리 간다.
+// 방 크기(width × depth, 가운데가 원점)를 넘으면 맞은편 벽에 닿은 것이므로 capped = true, reach = 그 벽까지 거리.
+export function lightReach(wall, a, b, sill, top, sunAzimuth, altitude, width, depth) {
+  const inward = { south: p => p.y + depth / 2, north: p => depth / 2 - p.y, east: p => width / 2 - p.x, west: p => p.x + width / 2 }[wall];
+  const limit = wall === 'north' || wall === 'south' ? depth : width;
+  const far = Math.max(...floorPatch(a, b, sill, top, sunAzimuth, altitude).map(inward));
+  return far >= limit ? { reach: limit, capped: true } : { reach: far, capped: false };
+}
+
 // 3D 점들을 빛 방향 light로 평면(axis = value)까지 밀어 그 평면에 맺히는 모양을 구한다. 빛이 평면 반대쪽으로 가면 null.
 export function projectAlong(points, light, axis, value) {
   if (Math.abs(light[axis]) < 1e-9) return null;
