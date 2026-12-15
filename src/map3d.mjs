@@ -89,7 +89,21 @@ function hull(points) {
   return [...half(p), ...half([...p].reverse())];
 }
 
-export async function createRealMap({ container, onSelect, onStatus }) {
+// 길 폭(m, 화면용 어림): OpenMapTiles transportation class별.
+export const ROAD_WIDTH = { motorway: 22, trunk: 18, primary: 16, secondary: 12, tertiary: 10, minor: 7, service: 4.5, track: 3, path: 2 };
+
+// 지도 타일의 길(transportation) 선을 지역 좌표(m, 주소 지점 원점)로. 주소에서 radius m 밖 점만 있는 선은 버린다.
+export function roadLines(features, site, radius = 700) {
+  const out = [];
+  for (const f of features) {
+    const cls = f.properties?.class, width = ROAD_WIDTH[cls]; if (!width) continue; // 철도·물길 등 제외
+    const g = f.geometry, lines = g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : [];
+    for (const line of lines) { const points = line.map(c => toLocal(c, site)); if (points.some(p => Math.hypot(p.x, p.y) < radius)) out.push({ cls, width, points }); }
+  }
+  return out;
+}
+
+export async function createRealMap({ container, onSelect, onStatus, onRoads }) {
   const maplibregl = await import('https://unpkg.com/maplibre-gl@6.22.0/dist/maplibre-gl.mjs');
   // maplibre-gl 6에는 supported()가 없어 WebGL 컨텍스트를 직접 확인한다.
   const canvas = document.createElement('canvas');
@@ -186,6 +200,17 @@ export async function createRealMap({ container, onSelect, onStatus }) {
     map.on('mouseleave', layer, () => { map.getCanvas().style.cursor = ''; });
   }
   onStatus('건물 클릭 = 내 집 선택 · 한 번 더 클릭 = 그 외벽에 창문');
+  // 길: 지도가 이미 받은 벡터 타일에서 꺼낸다(새 요청 없음). 타일이 더 들어오거나 지도를 옮기면 잠시 뒤 다시 모은다.
+  // 바람 줄기 때문에 지도가 계속 다시 그려져 'idle'이 오지 않으므로 sourcedata·moveend에 늦춰서 건다. 내용이 같으면 알리지 않는다.
+  let roadTimer = 0, roadKey = '';
+  const collectRoads = () => { clearTimeout(roadTimer); roadTimer = setTimeout(() => {
+    if (!raySite || !onRoads) return;
+    const roads = roadLines(map.querySourceFeatures('openmaptiles', { sourceLayer: 'transportation' }), raySite);
+    const key = `${raySite.latitude},${raySite.longitude}:${roads.length}:${Math.round(roads.reduce((s, r) => s + r.points[0].x + r.points[0].y, 0))}`;
+    if (key !== roadKey) { roadKey = key; onRoads(roads); }
+  }, 600); };
+  map.on('sourcedata', event => { if (event.sourceId === 'openmaptiles' && event.isSourceLoaded) collectRoads(); });
+  map.on('moveend', collectRoads);
   const REDUCE_MOTION = matchMedia('(prefers-reduced-motion: reduce)').matches;
   let wind = null, windSite = null, windFrame = 0, lastWind = '', lastShadow = '';
   const lanePoints = (lane, a, b, steps) => Array.from({ length: steps + 1 }, (_, j) => toLongitudeLatitude(windLane(wind, lane, a + (b - a) * j / steps), windSite));

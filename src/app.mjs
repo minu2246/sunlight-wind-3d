@@ -15,6 +15,7 @@ let importedBuildings = null, terrain = null; // terrain: 지형 고도(주소 �
 let homeId = null;
 let provisionalId = null; // 주소 건물로 확인되지 않은 자동 선택 건물
 const FURNITURE_SHOWN = 3; let furnitureListOpen = false; // 가구 햇빛 목록: 접었을 때 보이는 줄 수, 펼침 여부
+let roads = []; // 지도 타일에서 꺼낸 길 [{cls, width, points}] (지역 좌표 m). 02 평면 지도·03 창밖 땅에 그린다.
 let roomAnchor = null; // 클릭한 외벽 안쪽에 붙인 방 중심. 없으면 건물 중심에 임시 배치
 let mapTransform = null; // 2D 위치도 화면 좌표 → 지역 좌표 변환용
 let mapZoom = 4; // 2D 위치도 배율. 1 = 불러온 건물 전체, 기본은 방 주변 확대
@@ -357,6 +358,13 @@ function drawMap(list, bearing, position, sun) {
     ctx.beginPath(); points.forEach((p, i) => { const q = xy(p); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); });
     ctx.closePath(); ctx.fillStyle = fill; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = stroke; ctx.stroke();
   }
+  // 길: 3D 지도와 같은 타일의 길을 실제 폭(어림)으로. 회색 테두리 → 흰 길 순서로 두 번 그려 교차로가 이어져 보이게.
+  ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  for (const [color, extra] of [['#d3d8d2', 2], ['#ffffff', 0]]) for (const road of roads) {
+    ctx.beginPath(); road.points.forEach((p, i) => { const q = xy(p); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); });
+    ctx.strokeStyle = color; ctx.lineWidth = Math.max(1.5, road.width * unit) + extra; ctx.stroke();
+  }
+  ctx.restore();
   for (const b of list) { polygon(b.footprint, b.color); const center = xy(buildingCenter(b)); ctx.fillStyle='#fff'; ctx.font='bold 11px sans-serif'; ctx.textAlign='center'; ctx.fillText(b.height === null ? '?' : `${Math.round(b.height)}m`, center.x, center.y); }
   polygon(home ? home.footprint : rectangle(0,0,15,13), '#f8d9c2', '#e4783d'); // 내 건물: 3D 지도와 같은 주황 강조
   // 건물명(없으면 건물번호). 건물 폭보다 긴 이름은 확대해야 보이고, 내 건물 이름은 항상 보인다.
@@ -531,6 +539,16 @@ function drawRoom3d() {
     sunDot();
     path([{ x: -3000, y: -3000, z: -base }, { x: 3000, y: -3000, z: -base }, { x: 3000, y: 3000, z: -base }, { x: -3000, y: 3000, z: -base }]); ctx.fillStyle = mixHex('#1f2a28', '#9db0a4', dl); ctx.fill();
     const local = p => rotate({ x: p.x - room.center.x, y: p.y - room.center.y }, -room.rotation);
+    ctx.beginPath();
+    for (const road of roads) {
+      const pts = road.points.map(local), half = road.width / 2;
+      for (let i = 1; i < pts.length; i++) {
+        const a = pts[i - 1], b = pts[i], len = Math.hypot(b.x - a.x, b.y - a.y); if (len < .01 || Math.min(Math.hypot(a.x, a.y), Math.hypot(b.x, b.y)) > 400) continue;
+        const n = { x: -(b.y - a.y) / len * half, y: (b.x - a.x) / len * half }, ex = { x: (b.x - a.x) / len * half * .5, y: (b.y - a.y) / len * half * .5 }; // 끝을 조금 늘려 꺾인 곳 틈을 메움
+        path([{ x: a.x - ex.x + n.x, y: a.y - ex.y + n.y, z: -base }, { x: b.x + ex.x + n.x, y: b.y + ex.y + n.y, z: -base }, { x: b.x + ex.x - n.x, y: b.y + ex.y - n.y, z: -base }, { x: a.x - ex.x - n.x, y: a.y - ex.y - n.y, z: -base }], false);
+      }
+    }
+    ctx.fillStyle = mixHex('#15191c', '#6f7775', dl); ctx.fill('nonzero');
     const blocks = list.map(b => ({ b, pts: b.footprint.map(local) })).map(o => ({ ...o, d: o.pts.reduce((s, p) => s + Math.hypot(p.x - eye.x, p.y - eye.y), 0) / o.pts.length })).sort((a, b) => b.d - a.d);
     // 외벽: 건물별 고정 색 + 해 쪽 면은 밝게, 반대쪽은 어둡게. 400m 이내는 층 띠, 250m 이내는 층마다 창(80m 이내는 창틀까지)을 그린다.
     // ponytail: 실제 외관 사진·재질 자료가 아니라 그럴듯한 표현일 뿐이다.
@@ -1244,7 +1262,8 @@ async function initializeRealMap() {
           render();
         }
       },
-      onStatus(message) { status.textContent = message; }
+      onStatus(message) { status.textContent = message; },
+      onRoads(list) { roads = list; render(); }
     });
     $('neighborhood').closest('.neighborhood-panel').classList.add('real-map-ready');
     realMap.resize();
