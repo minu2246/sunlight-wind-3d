@@ -594,10 +594,36 @@ function drawRoom3d() {
   ctx.restore();
   // 면 밝기: 방 위·앞쪽 고정 조명(램버트) × 낮 밝기. 옆면은 아래로 갈수록 살짝 어둡게(바닥 근처 그늘).
   const key = { x: -.33, y: -.52, z: .79 }, lit = n => { const l = Math.hypot(n.x, n.y, n.z) || 1; return .58 + .42 * Math.max(0, (n.x * key.x + n.y * key.y + n.z * key.z) / l); };
-  parts.flatMap((list, i) => list.map(b => {
-    const cs = partCorners(b), xs = cs.map(p => p.x), ys = cs.map(p => p.y);
-    return { b, i, cs, d: Math.hypot(clampD(eye.x, Math.min(...xs), Math.max(...xs)), clampD(eye.y, Math.min(...ys), Math.max(...ys)), clampD(eye.z, b.z0, b.h)) };
-  })).sort((p, q) => q.d - p.d).forEach(({ b, i, cs }) => {
+  const withDist = (b, i) => { const cs = partCorners(b), xs = cs.map(p => p.x), ys = cs.map(p => p.y);
+    return { b, i, cs, d: Math.hypot(clampD(eye.x, Math.min(...xs), Math.max(...xs)), clampD(eye.y, Math.min(...ys), Math.max(...ys)), clampD(eye.z, b.z0, b.h)) }; };
+  // 장식 부품(문 패널·손잡이 등)이 붙은 면이 카메라 쪽을 보는지.
+  const decoVisible = b => { const u = (b.x0 + b.x1) / 2, v = (b.y0 + b.y1) / 2, [du, dv] = { f: [0, -1], l: [-1, 0], r: [1, 0] }[b.face];
+    const c = partPoint(b, u, v), o = partPoint(b, u + du, v + dv); return (eye.x - c.x) * (o.x - c.x) + (eye.y - c.y) * (o.y - c.y) > 0; };
+  // 가구 단위로 먼 것부터. 한 가구 안의 부품들은 모두 같은 방향으로 놓인 상자라, 두 부품이 가구 쪽 축(u·v·z) 하나에서 떨어져 있으면
+  // 카메라가 있는 쪽 부품을 나중에 그린다(분리 평면 순서). 가장 가까운 점 거리로만 줄 세우면 위에서 볼 때 문 윗모서리가 손잡이보다,
+  // 건반대가 건반보다 가깝다고 나와 장식이 덮였다. 겹치는 부품끼리는 거리로 정한다. 반대쪽 면의 장식은 생략.
+  const orderParts = list => {
+    if (!list.length) return list;
+    const b0 = list[0].b, a = (b0.rot || 0) * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a), dx = eye.x - b0.cx, dy = eye.y - b0.cy;
+    const le = { x: dx * c - dy * sn, y: dx * sn + dy * c, z: eye.z }, eps = 1e-4;
+    const before = (A, B) => { // A를 B보다 먼저 그려야 하면 true
+      for (const [k0, k1, ax] of [['x0', 'x1', 'x'], ['y0', 'y1', 'y'], ['z0', 'h', 'z']]) {
+        if (A.b[k1] <= B.b[k0] + eps) { if (le[ax] > A.b[k1]) return true; if (le[ax] < B.b[k0]) return false; return null; }
+        if (B.b[k1] <= A.b[k0] + eps) { if (le[ax] < A.b[k0]) return true; if (le[ax] > B.b[k1]) return false; return null; }
+      }
+      return null;
+    };
+    const n = list.length, after = list.map(() => []), deg = new Array(n).fill(0);
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) { const r = before(list[i], list[j]); if (r === true) { after[i].push(j); deg[j]++; } else if (r === false) { after[j].push(i); deg[i]++; } }
+    const out = [], done = new Array(n).fill(false);
+    while (out.length < n) { // 그릴 수 있는 것 중 가장 먼 것부터(순환이 생기면 남은 것 중 가장 먼 것)
+      let pick = -1; for (let i = 0; i < n; i++) if (!done[i] && !deg[i] && (pick < 0 || list[i].d > list[pick].d)) pick = i;
+      if (pick < 0) for (let i = 0; i < n; i++) if (!done[i] && (pick < 0 || list[i].d > list[pick].d)) pick = i;
+      done[pick] = true; out.push(list[pick]); for (const j of after[pick]) deg[j]--;
+    }
+    return out;
+  };
+  const drawPart = ({ b, i, cs }) => {
       const n = cs.length, at = z => cs.map(p => ({ ...p, z })), lo = at(b.z0), hi = at(b.h), mid = (b.z0 + b.h) / 2;
       // 옆면: 모서리 j→j+1. 바깥 방향 = 두 모서리 가운데 − 부품 가운데(수평). 원기둥은 12면.
       const cx = cs.reduce((t, p) => t + p.x, 0) / n, cy = cs.reduce((t, p) => t + p.y, 0) / n;
@@ -619,9 +645,13 @@ function drawRoom3d() {
         ctx.fill();
         if (face.top && b.main && furnitureNow[i] > 0) { ctx.fillStyle = `rgba(255,196,80,${(.3 + .55 * furnitureNow[i]).toFixed(2)})`; ctx.fill(); }
         if (i === selectedFurniture) { ctx.strokeStyle = '#e4783d'; ctx.lineWidth = 1.6; ctx.stroke(); }
+        else if (face.top) { ctx.strokeStyle = 'rgba(255,250,240,.35)'; ctx.lineWidth = .9; ctx.stroke(); } // 윗면 모서리에 빛이 맺힌 느낌(각진 상자 느낌 줄이기)
         else if (!b.cyl || !face.side) { ctx.strokeStyle = 'rgba(30,22,14,.22)'; ctx.lineWidth = .6; ctx.stroke(); } // 원기둥 옆면은 선 없이 매끈하게
       }
-    });
+    };
+  parts.map((list, i) => { const all = list.map(b => withDist(b, i)); return { all, d: Math.min(...all.map(p => p.d)) }; }).sort((p, q) => q.d - p.d).forEach(({ all }) => {
+    orderParts(all.filter(p => !p.b.face || decoVisible(p.b))).forEach(drawPart);
+  });
   windows.forEach((win, i) => {
     const s = surfaces.find(s => s.wall === win.wall); if (near(s)) return;
     const [a, b] = winEnds(win); path(quad(win, a, b)); ctx.strokeStyle = i === settings.selectedWindow ? '#e4783d' : '#173d46'; ctx.lineWidth = 3; ctx.stroke();
