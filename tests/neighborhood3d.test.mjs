@@ -26,3 +26,14 @@ test('지역 전체 건물을 화면에 맞추고 선택 좌표를 다각형에�
   assert.equal(pointInPolygon({ x: 5, y: 5 }, shape), true);
   assert.equal(pointInPolygon({ x: 15, y: 5 }, shape), false);
 });
+
+test('room fit: pyeong area and corners outside the building', async () => {
+  const { polygonArea, cornersOutside, PYEONG } = await import('../src/neighborhood3d.mjs');
+  const box = [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 8 }, { x: 0, y: 8 }];
+  assert.equal(polygonArea(box), 80);
+  assert.ok(Math.abs(80 / PYEONG - 24.2) < .05);
+  const room = (x0, y0, w, d) => [{ x: x0, y: y0 }, { x: x0 + w, y: y0 }, { x: x0 + w, y: y0 + d }, { x: x0, y: y0 + d }];
+  assert.equal(cornersOutside(room(0, 0, 6, 5), box), 0); // 벽에 붙은 모서리는 안
+  assert.equal(cornersOutside(room(0, 0, 6, 9), box), 2); // 깊이 9m > 8m
+  assert.equal(cornersOutside(room(5, 0, 7, 5), box), 2);
+});

@@ -28,3 +28,14 @@ test('가구 부품: 윗면 하나 이상, 가구 범위 안, 회전 반영', as
   assert.equal(desk.some(p => rayHitsBox({ x: -2, y: 0, z: .3 }, { x: 1, y: 0, z: 0 }, p)), false);
   assert.ok(desk.some(p => rayHitsBox({ x: -2, y: 0, z: .735 }, { x: 1, y: 0, z: 0 }, p)));
 });
+
+test('new furniture goes to a free spot instead of stacking', async () => {
+  const { freeSpot, furnitureBox } = await import('../src/furniture.mjs');
+  const list = [];
+  for (let i = 0; i < 3; i++) list.push(freeSpot('bed1', list, 6, 5));
+  const boxes = list.map(furnitureBox);
+  for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+    const a = boxes[i], b = boxes[j];
+    assert.ok(!(a.x0 < b.x1 - 1e-9 && b.x0 < a.x1 - 1e-9 && a.y0 < b.y1 - 1e-9 && b.y0 < a.y1 - 1e-9), `beds ${i} and ${j} overlap`);
+  }
+});

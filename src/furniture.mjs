@@ -147,6 +147,16 @@ export function keepInside(item, width, depth) {
   return { ...item, x: Math.round(clamp(item.x, hw, width) * 100) / 100, y: Math.round(clamp(item.y, hd, depth) * 100) / 100 };
 }
 
+// 새 가구 자리: 방 가운데부터 바깥으로 20cm 간격 격자를 돌며 기존 가구와 겹치지 않는 첫 자리. 빈 곳이 없으면 가운데.
+export function freeSpot(type, others, width, depth) {
+  const overlaps = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1, boxes = others.map(furnitureBox), spots = [];
+  for (let x = -width / 2; x <= width / 2; x += .2) for (let y = -depth / 2; y <= depth / 2; y += .2) spots.push({ x, y });
+  spots.sort((p, q) => Math.hypot(p.x, p.y) - Math.hypot(q.x, q.y));
+  for (const p of spots) { const item = keepInside({ type, x: p.x, y: p.y, rot: 0 }, width, depth), box = furnitureBox(item);
+    if (!boxes.some(b => overlaps(box, b))) return item; }
+  return keepInside({ type, x: 0, y: 0, rot: 0 }, width, depth);
+}
+
 // 저장값·공유 링크에서 온 가구 목록을 검사한다(모르는 종류·잘못된 값은 버림).
 export function sanitizeFurniture(list) {
   if (!Array.isArray(list)) return [];
