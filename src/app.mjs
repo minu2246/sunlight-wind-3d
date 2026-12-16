@@ -507,7 +507,8 @@ function furnitureLit(parts, i, toSun, openings) {
 function furnitureShadows(parts, toSun) {
   if (toSun.z <= 0) return [];
   const light = { x: -toSun.x, y: -toSun.y, z: -toSun.z };
-  return parts.map(b => { const pts = [b.z0, b.h].flatMap(z => partCorners(b).map(p => ({ ...p, z }))); return convexHull((projectAlong(pts, light, 'z', 0) || []).map(p => ({ x: p.x, y: p.y }))); });
+  // 바닥에 닿은 아랫면(z0=0)은 projectAlong이 거부(t=0)하므로 그대로 쓰고, 떠 있는 면만 비춘다.
+  return parts.map(b => { const at = z => partCorners(b).map(p => ({ ...p, z })), low = b.z0 > 1e-6 ? projectAlong(at(b.z0), light, 'z', 0) || [] : at(0); return convexHull([...low, ...(projectAlong(at(b.h), light, 'z', 0) || [])].map(p => ({ x: p.x, y: p.y }))); });
 }
 // 하루 10분 간격의 창 조각(창밖 건물 차폐 계산이 무거우므로 가구·시각과 무관하게 캐시). 가구별 하루 햇빛 시간은 이것으로 빠르게 다시 구한다.
 let furnitureDayKey = '', furnitureDaySamples = [];
