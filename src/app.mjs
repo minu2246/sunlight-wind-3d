@@ -1,5 +1,5 @@
 import { recommendVentilation } from './vent-forecast.mjs';
-import { MAX_WALLS, sanitizeWall, sanitizeWalls, wallBoxes, sanitizeNotch, notchBox } from './walls.mjs';
+import { MAX_WALLS, sanitizeWall, sanitizeWalls, wallBoxes, sanitizeNotch, sanitizeNotches, notchBoxes, touchesBox } from './walls.mjs';
 import { floorExposure, setupSunWorkspace } from './sun-workspace.mjs';
 let analysisState;
 const roomHistory = { undo: [], redo: [], before: null };
@@ -1450,7 +1450,7 @@ async function restoreShare(code = new URLSearchParams(location.hash.slice(1)).g
   const s = state.settings;
   settings.roomWidth = s.roomWidth; settings.roomDepth = s.roomDepth; applyRoomSize(); // 창문 맞춤보다 먼저
   settings.furniture = s.furniture.map(f => keepInside(f, room.width, room.depth)); selectedFurniture = -1;
-  settings.floorHeight = s.floorHeight ?? 2.8; settings.ceilingHeight = s.ceilingHeight; settings.roomShape = s.roomShape; settings.partition = s.partition; settings.walls = sanitizeWalls(s.walls, { x: room.width / 2, y: room.depth / 2 }); settings.notch = s.notch && sanitizeNotch(s.notch, room.width, room.depth);
+  settings.floorHeight = s.floorHeight ?? 2.8; settings.ceilingHeight = s.ceilingHeight; settings.roomShape = s.roomShape; settings.partition = s.partition; settings.walls = sanitizeWalls(s.walls, { x: room.width / 2, y: room.depth / 2 }); settings.notch = undefined; settings.notches = Array.isArray(s.notches) ? sanitizeNotches(s.notches, room.width, room.depth) : s.notch ? [sanitizeNotch(s.notch, room.width, room.depth)] : undefined;
   if (s.windows.length) { settings.windows = s.windows.map(fitWindow); settings.selectedWindow = s.selectedWindow ?? 0; initWindows(); }
   for (const id of ['rotation', 'floor', 'minute', 'date']) if (s[id] !== undefined) { $(id).value = s[id]; settings[id] = $(id).value || settings[id]; }
   $('placeQuery').value = state.place.name; searchResults = [state.place];
@@ -1702,7 +1702,7 @@ $('alignFurniture').onclick = () => {
   render();
 };
 const captureRoom = () => JSON.stringify({ roomWidth: settings.roomWidth, roomDepth: settings.roomDepth,
-  floorHeight: settings.floorHeight, ceilingHeight: settings.ceilingHeight, roomShape: settings.roomShape, partition: settings.partition, notch: settings.notch, walls: settings.walls ?? [], windows: settings.windows,
+  floorHeight: settings.floorHeight, ceilingHeight: settings.ceilingHeight, roomShape: settings.roomShape, partition: settings.partition, notches: settings.notches, walls: settings.walls ?? [], windows: settings.windows,
   furniture: settings.furniture, selectedWindow: settings.selectedWindow, anchor: roomAnchor });
 const syncHistory = () => { $('undoRoom').disabled = !roomHistory.undo.length; $('redoRoom').disabled = !roomHistory.redo.length; };
 function beginRoomEdit(event) {
@@ -1748,7 +1748,7 @@ function structureParts() {
   const w = room.width / 2, d = room.depth / 2, h = ROOM_HEIGHT;
   const box = (x0,x1,y0,y1,z0,top,color='#9d9a8e') => ({x0,x1,y0,y1,z0,h:top,cx:0,cy:0,rot:0,color});
   const parts = [];
-  if (settings.roomShape === 'l') parts.push(notchBox(settings.notch, room.width, room.depth, h));
+  if (settings.roomShape === 'l') parts.push(...notchBoxes(currentNotches(), room.width, room.depth, h));
   parts.push(...wallBoxes(settings.walls, h));
   if (settings.partition === 'open' || settings.partition === 'closed') {
     parts.push(box(-w,-.4,-.06,.06,0,h), box(.4,w,-.06,.06,0,h), box(-.4,.4,-.06,.06,2.05,h));
@@ -1756,16 +1756,28 @@ function structureParts() {
   }
   return parts;
 }
+// 막힌 모서리 목록. 값이 없으면 예전 저장(모서리 하나)을 쓰고, 그것도 없으면 북동 모서리 하나.
+function currentNotches() { return settings.notches ?? (settings.notch ? [settings.notch] : [{}]); }
+function notchRows() { return [...document.querySelectorAll('.notch-row')]; }
 function syncNotchUI() {
-  const on = settings.roomShape === 'l', n = sanitizeNotch(settings.notch, room.width, room.depth);
+  const on = settings.roomShape === 'l', list = sanitizeNotches(currentNotches(), room.width, room.depth);
   $('notchBox').hidden = !on;
   if (!on) return;
-  if (document.activeElement !== $('notchW')) $('notchW').value = n.w;
-  if (document.activeElement !== $('notchD')) $('notchD').value = n.d;
-  $('notchCorner').value = n.corner;
+  for (const row of notchRows()) {
+    const n = list.find(x => x.corner === row.dataset.corner), base = sanitizeNotch({ corner: row.dataset.corner }, room.width, room.depth);
+    row.querySelector('.notch-on').checked = !!n;
+    for (const [cls, key] of [['.notch-w', 'w'], ['.notch-d', 'd']]) {
+      const input = row.querySelector(cls); input.disabled = !n;
+      if (document.activeElement !== input) input.value = (n ?? base)[key];
+    }
+  }
+  const boxes = notchBoxes(list, room.width, room.depth, 0), stuck = settings.windows.map(fitWindow)
+    .filter(w => [-w.width / 2, 0, w.width / 2].filter(t => touchesBox([roomLocal(w, t)], boxes)).length >= 2).length; // 끝점 하나만 모서리 끝에 닿은 창은 제외
+  $('notchWarn').textContent = stuck ? '막힌 모서리에 걸린 창문 ' + stuck + '개: 그 창으로는 햇빛이 들지 않아요. 창문을 옮기거나 모서리를 줄이세요.' : '';
 }
-for (const id of ['notchW', 'notchD', 'notchCorner']) $(id).addEventListener('input', () => {
-  settings.notch = sanitizeNotch({ corner: $('notchCorner').value, w: $('notchW').value, d: $('notchD').value }, room.width, room.depth); render();
+for (const row of notchRows()) row.addEventListener('input', () => {
+  settings.notches = notchRows().filter(r => r.querySelector('.notch-on').checked).map(r => ({ corner: r.dataset.corner, w: r.querySelector('.notch-w').value, d: r.querySelector('.notch-d').value }));
+  settings.notches = sanitizeNotches(settings.notches, room.width, room.depth); settings.notch = undefined; render();
 });
 function syncWallUI() {
   const walls = settings.walls ?? [], pick = $('wallPick');
