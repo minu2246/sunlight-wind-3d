@@ -263,3 +263,9 @@ body{padding-bottom:76px}
 .result .win-blockers+details.howto,.result .win-card details.howto{margin:10px 0 0}
 .result details.howto p{margin:8px 0 0}
 .result details.howto p:empty{display:none}
+header{padding:24px 24px 18px}
+header h1{font-size:clamp(22px,2.2vw,30px);margin:8px 0 4px}
+#firstRun{max-width:calc(1460px - 48px);margin:0 24px 14px}
+@media(min-width:1508px){#firstRun{margin:0 auto 14px}}
+.panel .caption+details.howto,.panel p.caption{margin-top:4px}
+.controls .caption{margin:2px 0 8px}
