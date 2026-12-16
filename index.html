@@ -49,6 +49,7 @@
 <span class="view-group"><button type="button" id="undoRoom" disabled>실행 취소</button><button type="button" id="redoRoom" disabled>다시 실행</button></span>
 <label class="switch"><input type="checkbox" id="showRoomWind" checked><span>바람 줄기</span></label>
 <span class="view-group"><button id="room3dMode" type="button">위에서 보기</button><button id="aimWindow" type="button">선택한 창문 보기</button><button type="button" id="roomFullscreen">전체 화면</button></span>
+<button id="deleteWindow" type="button" class="danger" title="선택한 창문 삭제">선택한 창문 삭제</button>
 </div></div>
 <div class="room-views"><canvas id="room" aria-label="방 평면도와 바닥에 드는 햇빛"></canvas><div class="room3d-stage"><div class="room3d-wrap"><canvas id="room3d" tabindex="0" aria-label="방 안에서 본 창밖 건물과 들어오는 햇빛 3D"></canvas><canvas id="room3dWind" aria-hidden="true"></canvas></div><aside class="room-side"><details id="roomOverlay" class="room-overlay" open><summary title="눌러서 미니맵 끄기·켜기">미니맵</summary><canvas id="miniMap" aria-label="북쪽이 위인 미니맵: 내 건물, 방, 창문 위치와 바깥 방향"></canvas><span class="north">N↑</span></details><div id="miniCard" class="mini-card" role="status"></div></aside></div></div><details class="photo-compare" id="photoCompare"><summary>실제 창밖 사진과 비교</summary><label>비교할 사진 <input id="windowPhoto" type="file" accept="image/*"></label><img id="windowPhotoPreview" alt="선택한 실제 창밖 사진" hidden><p id="windowPhotoStatus" role="status"></p></details><p id="roomText" class="caption" role="status"></p><p class="caption">노랑 = 직사광 · 푸른빛 = 하늘빛 · 벽을 누르면 창문 추가, 가구는 끌어서 옮겨요.</p>
 <div class="inspector window-tools room-tools">
@@ -78,7 +79,7 @@
 <label>창 위 간격 (m)<input id="awnGap" type="number" min="0" max="1.5" step="0.05" disabled /></label>
 <label>판 두께 (m)<input id="awnThick" type="number" min="0.03" max="0.6" step="0.01" disabled /></label>
 </div></details>
-<div class="panel-foot"><div class="direction-card compact"><span>바깥 방향</span><strong id="bearing">남쪽 약 180°</strong><p id="confirmation">지도에서 선택한 건물과 주황색 화살표 방향을 확인하세요.</p></div><button id="deleteWindow" type="button" class="danger">선택한 창문 삭제</button></div>
+<div class="panel-foot"><div class="direction-card compact"><span>바깥 방향</span><strong id="bearing">남쪽 약 180°</strong><p id="confirmation">지도에서 선택한 건물과 주황색 화살표 방향을 확인하세요.</p></div></div>
 </div>
 <div class="tab-panel" id="panelRoom" role="tabpanel" aria-labelledby="tabRoom" aria-label="방 구조 설정" hidden>
 <div class="field-grid">

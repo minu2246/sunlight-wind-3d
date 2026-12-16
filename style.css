@@ -203,6 +203,7 @@ body[data-analysis-mode="wind"] .result { display:none; }
 .room-panel .inspector button.primary:hover:not(:disabled){background:#c4661f;border-color:#c4661f}
 .room-panel .inspector button.danger{color:#b4471c;border-color:#efd3c8}
 .room-panel .inspector button.danger:hover:not(:disabled){background:#fdf1ec;border-color:#e6b8a6}
+.room-panel .view-bar button.danger{height:34px;padding:0 12px;font-size:12.5px;font-weight:600;border-radius:var(--ctl-r);color:#b4471c;border:1px solid #efd3c8;background:#fff;white-space:nowrap}.room-panel .view-bar button.danger:hover:not(:disabled){background:#fdf1ec;border-color:#e6b8a6}.room-panel .view-bar button.danger:disabled{opacity:.45}
 .room-panel .inspector .fold{border:1px solid var(--line);border-radius:12px;padding:0 14px;background:#fbfcfb}
 .room-panel .inspector .fold[open]{padding-bottom:14px}
 .room-panel .inspector .fold>summary{display:flex;align-items:center;justify-content:space-between;height:44px;list-style:none;cursor:pointer;font-size:13px;font-weight:650;color:var(--ink)}
