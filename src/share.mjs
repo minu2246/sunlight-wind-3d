@@ -14,7 +14,7 @@ export function encodeShare({ place, home, anchor, settings }) {
     furniture: (settings.furniture || []).map(f => ({ type: f.type, x: Math.round(f.x * 100) / 100, y: Math.round(f.y * 100) / 100, rot: f.rot, ...(f.w != null && { w: f.w }), ...(f.d != null && { d: f.d }), ...(f.h != null && { h: f.h }) })),
     rotation: +settings.rotation, floor: +settings.floor, minute: +settings.minute, date: settings.date, selectedWindow: settings.selectedWindow,
     floorHeight: sanitizeFloorHeight(settings.floorHeight),
-    windows: settings.windows.map(w => ({ wall: w.wall, width: w.width, height: w.height, sill: w.sill, offset: Math.round(w.offset * 100) / 100, ...(w.awning && { awning: w.awning }) })) };
+    windows: settings.windows.map(w => ({ wall: w.wall, ...(typeof w.name === 'string' && w.name.trim() && { name: w.name.trim().slice(0, 40) }), ...(w.fixed === true && { fixed: true }), width: w.width, height: w.height, sill: w.sill, offset: Math.round(w.offset * 100) / 100, ...(w.awning && { awning: w.awning }) })) };
   const state = { v: 1, p: { n: place.name, lat: place.lat, lon: place.lon, pnu: place.pnu || undefined }, h: round(home), a: round(anchor), s };
   return b64url(new TextEncoder().encode(JSON.stringify(state)));
 }
@@ -26,7 +26,7 @@ export function decodeShare(text) {
   if (raw?.v !== 1 || lat === undefined || lon === undefined) return null;
   const s = raw.s || {}, walls = ['south', 'east', 'west', 'north'];
   const windows = Array.isArray(s.windows) ? s.windows.slice(0, 12).filter(w => walls.includes(w?.wall))
-    .map(w => ({ wall: w.wall, width: num(w.width, .3, 6) ?? 1.8, height: num(w.height, .3, 2.8) ?? 1.2, sill: num(w.sill, 0, 2.5) ?? .9, offset: num(w.offset, -10, 10) ?? 0, awning: sanitizeAwning(w.awning) })) : [];
+    .map(w => ({ wall: w.wall, ...(typeof w.name === 'string' && w.name.trim() && { name: w.name.trim().slice(0, 40) }), ...(w.fixed === true && { fixed: true }), width: num(w.width, .3, 6) ?? 1.8, height: num(w.height, .3, 2.8) ?? 1.2, sill: num(w.sill, 0, 2.5) ?? .9, offset: num(w.offset, -10, 10) ?? 0, awning: sanitizeAwning(w.awning) })) : [];
   return {
     place: { name: String(p.n || `${lat},${lon}`).slice(0, 120), lat, lon, pnu: /^\d{19}$/.test(p.pnu) ? p.pnu : undefined },
     home: point(raw.h), anchor: point(raw.a),

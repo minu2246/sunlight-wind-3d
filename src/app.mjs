@@ -1,3 +1,6 @@
+import { recommendVentilation } from './vent-forecast.mjs';
+import { floorExposure, setupSunWorkspace } from './sun-workspace.mjs';
+let analysisState;
 import { WALLS, add, scale, direction, rotate, windowPosition, windowBearing, rectangle, firstBuildingHit, rad, floorPatch, projectAlong, exitPoint, lightReach, skyFactor, sunReaches, convexHull, rayHitsBox } from './geometry.mjs';
 import { FURNITURE, FURNITURE_LIMITS, sizeOf, MAX_FURNITURE, freeSpot, furnitureBox, furnitureParts, partPoint, partCorners, insideFurniture, keepInside, sanitizeFurniture } from './furniture.mjs';
 import { solarPosition, solsticeVerdict } from './solar.mjs';
@@ -96,7 +99,7 @@ function fitWindow(w) {
   const n = (v, min, max, fallback) => { v = Number(v); return Number.isFinite(v) ? Math.max(min, Math.min(max, v)) : fallback; };
   const fh = sanitizeFloorHeight(settings.floorHeight);
   const width = n(w.width, .3, wallLength(w.wall), 1.8), sill = n(w.sill, 0, Math.min(2.5, fh - .3), .9), slack = (wallLength(w.wall) - width) / 2;
-  return { wall: w.wall, width, sill, height: Math.round(Math.min(n(w.height, .3, fh, 1.2), fh - sill) * 100) / 100, offset: n(w.offset, -slack, slack, 0), awning: sanitizeAwning(w.awning) };
+  return { wall: w.wall, name: typeof w.name === 'string' ? w.name.trim().slice(0, 40) : '', fixed: w.fixed === true, width, sill, height: Math.round(Math.min(n(w.height, .3, fh, 1.2), fh - sill) * 100) / 100, offset: n(w.offset, -slack, slack, 0), awning: sanitizeAwning(w.awning) };
 }
 const current = () => settings.windows[settings.selectedWindow] ?? settings.windows[0];
 function storeSelected() { Object.assign(current(), fitWindow({ ...current(), wall: settings.wall, width: settings.winWidth, height: settings.winHeight, sill: settings.winSill })); }
@@ -486,7 +489,7 @@ function furnitureShadows(parts, toSun) {
 // 하루 10분 간격의 창 조각(창밖 건물 차폐 계산이 무거우므로 가구·시각과 무관하게 캐시). 가구별 하루 햇빛 시간은 이것으로 빠르게 다시 구한다.
 let furnitureDayKey = '', furnitureDaySamples = [];
 function furnitureDay(windows, list, floor) {
-  const key = JSON.stringify([settings.date, floor, room.rotation, room.width, room.depth, room.center, windows, homeId, list.length, site.latitude, site.longitude]);
+  const key = JSON.stringify([settings.date, floor, room.rotation, room.width, room.depth, room.center, windows, homeId, list.map(b => [b.id, b.height, b.base]), site.latitude, site.longitude]);
   if (key === furnitureDayKey) return furnitureDaySamples;
   const samples = [];
   for (let m = 0; m < 1440; m += 10) {
@@ -1259,7 +1262,7 @@ function renderSunCard(all, judgeAll, days, roomDay, minute, sun, floor, judgeme
   const sel = Math.min(settings.selectedWindow, all.length - 1), w = all[sel], r = judgeAll[sel], d = days[sel];
   $('status').textContent = judgement.possible === null ? '차폐 미확인' : judgement.possible ? '직사광 가능' : '직사광 차단'; $('status').className = `status ${judgement.possible ? 'yes' : ''}`;
   $('winTabs').replaceChildren(...all.map((x, i) => { const b = el('button', `창문 ${i + 1} · ${facing(x)}`, i === sel ? 'active' : ''); b.type = 'button'; b.dataset.window = i; b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(i === sel)); return b; }));
-  $('winName').textContent = `창문 ${sel + 1} · ${facing(w)}`;
+  $('winName').textContent = `${w.name || "창문 " + (sel + 1)} · ${facing(w)}`;
   $('winMeta').textContent = `폭 ${w.width}m × 높이 ${w.height}m · 창턱 ${w.sill}m · ${floor}층(층고 ${ROOM_HEIGHT}m)${w.awning ? ` · 차양 ${w.awning.depth}m` : ''}`;
   $('winTotal').textContent = hm(d.total);
   $('winTotalNote').textContent = (d.total ? `${d.intervals.length}구간` : d.sunMinutes ? '해는 비추지만 모두 가려져요' : '이날은 해가 이 창 정면에서 비추지 않아요') + (d.unknownMinutes ? ` · 높이 미상 건물 때문에 ${hm(d.unknownMinutes)}은 판정 불가` : '');
@@ -1288,7 +1291,7 @@ function renderSunCard(all, judgeAll, days, roomDay, minute, sun, floor, judgeme
   $('intervalText').replaceChildren(el('strong', `합계 ${hm(roomDay.total)}`), ...(roomDay.intervals.length ? roomDay.intervals.map(i => { const b = el('button', `${formatMinute(i.start)}–${formatMinute(i.end)}`, 'chip'); b.type = 'button'; b.dataset.minute = Math.min(1435, Math.ceil(i.start / 5) * 5); return b; }) : [el('span', '이 배치에서 예상 구간 없음')]), ...(roomDay.unknownMinutes ? [el('span', `높이 미상 건물 때문에 ${hm(roomDay.unknownMinutes)}은 판정 불가`, 'hint')] : []));
   $('ruleText').textContent = `창 유리면을 가로 ${SUN_RULE.cols} × 세로 ${SUN_RULE.rows}칸으로 나눠 칸 가운데에서 해 쪽으로 광선을 쏘고, 직사광이 닿는 칸이 ${Math.round(SUN_RULE.minRatio * 100)}% 이상이면 "직사광 가능"으로 셉니다. 하루는 1분 간격으로 계산하고, 방 전체 시간은 창문별 구간의 합집합이라 여러 창에 동시에 해가 들어도 같은 시간은 한 번만 더합니다. 막는 것은 주변 건물(높이는 대장·층수 추정·직접 수정 중 어느 것인지 표시), 지형, 창 위 차양·발코니이고, 구름과 실내 구조는 반영하지 않아요. 모델 추정값이며 실제 측정이 아닙니다.`;
   const top = d.blockers[0];
-  $('miniCard').replaceChildren(el('strong', `창문 ${sel + 1} · ${facing(w)}`), el('span', `하루 ${hm(d.total)} · 지금 ${r.status === 'night' ? '밤' : r.status === 'behind' ? '해가 뒤쪽' : `${Math.round(r.ratio * 100)}%`}`), el('span', top ? `주요 차폐: ${top.name}` : '가리는 것 없음'));
+  $('miniCard').replaceChildren(el('strong', `${w.name || "창문 " + (sel + 1)} · ${facing(w)}`), el('span', `하루 ${hm(d.total)} · 지금 ${r.status === 'night' ? '밤' : r.status === 'behind' ? '해가 뒤쪽' : `${Math.round(r.ratio * 100)}%`}`), el('span', top ? `주요 차폐: ${top.name}` : '가리는 것 없음'));
 }
 function render(){
   room.rotation=Number(settings.rotation);
@@ -1319,6 +1322,7 @@ function render(){
   $('bearing').textContent=labelBearing(bearing);
   $('confirmation').textContent=`이 창문은 ${labelBearing(bearing)}을 향합니다. 지도에서 주황색 화살표 쪽을 확인하세요.`;
   renderSunCard(all, judgeAll, days, roomDay, minute, sun, floor, judgement);
+  updateAnalysis({ all, ctxSun });
   renderScene();
   realMap?.sync({ buildings: importedBuildings, site, homeId, room, wall, wind: currentWind().top, sun, gusts: currentGusts(), blockerId });
   drawMap(list,bearing,position,sun);drawMap(list,bearing,position,sun,'miniMap');drawRoom(list,sun,floor);drawWind(all,list,floor);
@@ -1407,8 +1411,7 @@ $('shareLink').addEventListener('click', async () => {
   try { await navigator.clipboard.writeText(url); $('shareStatus').textContent = '링크를 복사했습니다. 이 링크를 열면 같은 장소·건물·창문·층수·날짜·시간으로 열립니다.'; }
   catch { $('shareStatus').textContent = '자동 복사가 막혀 있습니다. 브라우저 주소창의 주소를 복사해 공유하세요.'; }
 });
-async function restoreShare() {
-  const code = new URLSearchParams(location.hash.slice(1)).get('s');
+async function restoreShare(code = new URLSearchParams(location.hash.slice(1)).get('s')) {
   if (!code) return;
   const state = decodeShare(code);
   if (!state) { $('dataStatus').textContent = '공유 링크를 읽지 못했습니다. 링크가 잘리지 않았는지 확인하세요.'; return; }
@@ -1427,4 +1430,114 @@ async function restoreShare() {
   render();
   $('dataStatus').textContent += pick && !pick.provisional ? ' · 공유 링크의 설정을 불러왔습니다.' : ' · 공유 링크의 설정을 불러왔지만 저장된 건물을 찾지 못해 내 건물은 다시 선택해야 합니다.';
 }
+setupSunWorkspace({
+  date: $('date'), minute: $('minute'),
+  comparison: dates => dates.map(date => {
+    const win = analysisState.all[settings.selectedWindow] ?? analysisState.all[0];
+    const day = daysFor(date, [win], analysisState.ctxSun, 5)[0];
+    return { date, total: day.total, unknownMinutes: day.unknownMinutes };
+  }),
+  exposure: () => floorExposure(room.width, room.depth,
+    furnitureDay(analysisState.all, analysisState.ctxSun.buildings, analysisState.ctxSun.floor),
+    settings.furniture.flatMap(furnitureParts))
+});
+$('compareA').value = settings.date.slice(0, 4) + '-06-21';
+$('compareB').value = settings.date.slice(0, 4) + '-12-22';
 restoreShare();
+
+function updateAnalysis(next) {
+  const selected = next.all[settings.selectedWindow] ?? next.all[0];
+  if ($('windowLabel') && document.activeElement !== $('windowLabel')) $('windowLabel').value = selected.name || '';
+  if ($('fixedWindow')) $('fixedWindow').checked = selected.fixed === true;
+  const key = JSON.stringify([next.all, settings.selectedWindow, homeId, room.center, room.width, room.depth,
+    room.rotation, next.ctxSun.floor, next.ctxSun.floorHeight, site.latitude, site.longitude, stamp]);
+  const exposureKey = JSON.stringify([key, settings.date, settings.furniture]);
+  if (analysisState?.key !== key) $('seasonResults').replaceChildren();
+  if (analysisState?.exposureKey !== exposureKey) {
+    $('exposureCanvas').hidden = true;
+    $('exposureMode').value = 'current';
+    $('exposureHint').textContent = '위 평면도에 선택 시각의 직사광이 표시됩니다.';
+    $('exposureCell').textContent = '';
+  }
+  analysisState = { ...next, key, exposureKey };
+}
+
+$('getVent').onclick = async () => {
+  const button = $('getVent'), status = $('ventStatus'), results = $('ventResults');
+  const { latitude, longitude } = site;
+  const key = analysisState.key;
+  const goal = $('ventGoal').value;
+  button.disabled = true;
+  results.replaceChildren();
+  status.textContent = '시간별 예보를 불러오는 중…';
+  try {
+    const data = await json('/api/ventilation?lat=' + latitude + '&lon=' + longitude);
+    if (analysisState.key !== key || $('ventGoal').value !== goal) {
+      status.textContent = '설정이 바뀌었습니다. 예보 보기를 다시 누르세요.';
+      return;
+    }
+    const now = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 16);
+    const windows = analysisState.all.map((w, i) => ({ ...w, bearing: windowBearing(room, w.wall),
+      name: (w.name || '창문 ' + (i + 1)) + ' · ' + facing(w) })).filter(w => !w.fixed);
+    const { missing, best } = recommendVentilation(data.hours, windows, { now, goal });
+    status.textContent = (best.length ? '조회 ' + new Date(data.fetchedAt).toLocaleTimeString('ko-KR', { timeZone: 'Asia/Seoul' }) :
+      '지금부터 추천할 수 있는 시간대가 없습니다.') + (missing ? ' · 자료가 부족한 ' + missing + '개 시간 제외' : '');
+    for (const { hour, inlet, outlet } of best) {
+      const row = document.createElement('li');
+      row.textContent = hour.time.replace('T',' ') + ' KST · ' + inlet.name +
+        (outlet ? ' → ' + outlet.name + ' · 맞통풍 후보' : ' · 단일 창문 환기') +
+        ' · ' + labelBearing(hour.wind_direction_10m) + '에서 ' + hour.wind_speed_10m + 'm/s' +
+        ' · ' + hour.temperature_2m + '°C · 강수 ' + hour.precipitation_probability + '% · PM2.5 ' + hour.pm25 + 'μg/m³';
+      results.append(row);
+    }
+  } catch (error) { status.textContent = '예보 조회 실패 · ' + error.message; }
+  finally { button.disabled = false; }
+};
+$('ventGoal').onchange = () => { $('ventResults').replaceChildren(); $('ventStatus').textContent = '예보 보기를 눌러 새 기준을 적용하세요.'; };
+
+$('windowLabel')?.addEventListener('change', event => { current().name = event.target.value.trim(); render(); });
+$('fixedWindow')?.addEventListener('change', event => { current().fixed = event.target.checked; render(); });
+
+const savedKey = 'sunlight-saved-rooms';
+let savedRooms = [];
+try {
+  const value = JSON.parse(localStorage.getItem(savedKey) || '[]');
+  if (Array.isArray(value)) savedRooms = value.filter(item => item && typeof item.name === 'string' && typeof item.code === 'string');
+} catch { /* A damaged list can be replaced by saving a new room. */ }
+const savedSelect = $('savedRooms');
+function refreshSaved(index = 0) {
+  savedSelect.replaceChildren(...savedRooms.map((item, i) => new Option(item.name, i)));
+  if (savedRooms.length) savedSelect.selectedIndex = Math.min(index, savedRooms.length - 1);
+  for (const id of ['openRoom', 'renameRoom', 'deleteRoom']) $(id).disabled = !savedRooms.length;
+}
+function writeSaved(next, index, message) {
+  try {
+    localStorage.setItem(savedKey, JSON.stringify(next));
+    savedRooms = next;
+    refreshSaved(index);
+    $('savedStatus').textContent = message;
+  } catch { $('savedStatus').textContent = '저장 공간을 사용할 수 없습니다.'; }
+}
+$('saveRoom').onclick = () => {
+  const name = $('savedName').value.trim();
+  if (!name || !currentPlace) { $('savedStatus').textContent = '실제 장소를 검색하고 저장 이름을 입력하세요.'; return; }
+  const code = encodeShare({ place: currentPlace, home: homePoint(), anchor: roomAnchor, settings });
+  writeSaved([...savedRooms, { name, code }], savedRooms.length, '현재 설정을 저장했습니다.');
+};
+$('openRoom').onclick = async () => {
+  const item = savedRooms[savedSelect.selectedIndex];
+  if (!item) return;
+  $('openRoom').disabled = true;
+  try { await restoreShare(item.code); $('savedStatus').textContent = item.name + ' · 지도 상태에서 불러오기 결과를 확인하세요.'; }
+  finally { $('openRoom').disabled = !savedRooms.length; }
+};
+$('renameRoom').onclick = () => {
+  const i = savedSelect.selectedIndex, name = $('savedName').value.trim();
+  if (!name) { $('savedStatus').textContent = '새 이름을 입력하세요.'; return; }
+  if (i >= 0) writeSaved(savedRooms.map((item, j) => j === i ? { ...item, name } : item), i, '이름을 바꿨습니다.');
+};
+$('deleteRoom').onclick = () => {
+  const i = savedSelect.selectedIndex;
+  if (i >= 0 && confirm(savedRooms[i].name + ' 설정을 삭제할까요?')) writeSaved(savedRooms.filter((_, j) => j !== i), i, '저장한 설정을 삭제했습니다.');
+};
+refreshSaved();
