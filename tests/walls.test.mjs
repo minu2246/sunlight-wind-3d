@@ -1,0 +1,43 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { sanitizeWall, sanitizeWalls, wallBoxes, MAX_WALLS } from '../src/walls.mjs';
+import { encodeShare, decodeShare } from '../src/share.mjs';
+import { floorExposure } from '../src/sun-workspace.mjs';
+
+test('벽 값은 범위로 맞추고 이상한 값은 기본값', () => {
+  assert.deepEqual(sanitizeWall({}), { x: 0, y: 0, len: 2, thick: .12, rot: 0 });
+  const w = sanitizeWall({ x: 99, y: -99, len: 100, thick: 0, rot: 400 }, { x: 3, y: 2 });
+  assert.deepEqual(w, { x: 3, y: -2, len: 12, thick: .05, rot: 180 });
+  assert.equal(sanitizeWall({ len: 'abc' }).len, 2);
+});
+
+test('목록은 배열만 받고 최대 개수를 넘기지 않는다', () => {
+  assert.deepEqual(sanitizeWalls(undefined), []);
+  assert.deepEqual(sanitizeWalls('x'), []);
+  assert.equal(sanitizeWalls(Array.from({ length: 20 }, () => ({}))).length, MAX_WALLS);
+});
+
+test('벽 상자는 가구 부품과 같은 회전 형식', () => {
+  const [b] = wallBoxes([{ x: 1, y: -1, len: 3, thick: .2, rot: 90 }], 2.8);
+  assert.deepEqual([b.x0, b.x1, b.y0, b.y1, b.cx, b.cy, b.rot, b.h], [-1.5, 1.5, -.1, .1, 1, -1, 90, 2.8]);
+  assert.deepEqual(wallBoxes(undefined, 2.8), []);
+});
+
+test('벽이 햇빛을 가리면 바닥 누적이 줄어든다', () => {
+  const opening = { wall: 'south', a: { x: -1, y: -2 }, b: { x: 1, y: -2 }, sill: .9, top: 2.1 };
+  const sample = { toSun: { x: 0, y: -1, z: .5 }, openings: [opening] };
+  const sum = r => r.minutes.reduce((a, b) => a + b);
+  const open = sum(floorExposure(4, 4, [sample], [], .5));
+  const wall = sum(floorExposure(4, 4, [sample], wallBoxes([{ x: 0, y: -1.5, len: 3, thick: .2, rot: 0 }], 2.8), .5));
+  assert.ok(open > 0 && wall < open);
+});
+
+test('공유 링크에 벽 조각이 실리고 예전 링크는 벽 없음', () => {
+  const state = { place: { name: '집', lat: 37.5, lon: 127 }, home: { x: 0, y: 0 }, anchor: { x: 0, y: 0 },
+    settings: { roomWidth: 6, roomDepth: 5, furniture: [], windows: [], walls: [{ x: 1, y: 1, len: 2, thick: .1, rot: 45 }, { x: 99, len: 1 }] } };
+  const back = decodeShare(encodeShare(state));
+  assert.equal(back.settings.walls.length, 2);
+  assert.deepEqual(back.settings.walls[0], { x: 1, y: 1, len: 2, thick: .1, rot: 45 });
+  const none = decodeShare(encodeShare({ ...state, settings: { ...state.settings, walls: [] } }));
+  assert.equal(none.settings.walls, undefined);
+});

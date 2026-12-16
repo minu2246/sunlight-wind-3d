@@ -44,12 +44,14 @@ export function setupSunWorkspace({ date, minute, comparison, exposure }) {
   get('exposureMode').addEventListener('change', event => {
     const canvas = get('exposureCanvas');
     canvas.hidden = event.target.value !== 'daily';
+    get('exposureLegend').hidden = canvas.hidden;
     get('exposureHint').textContent = canvas.hidden ? '위 평면도에 선택 시각의 직사광이 표시됩니다.' : '짙은 파랑 0분 · 주황은 이 방에서 가장 오래 받은 구역. 셀을 눌러 시간을 확인하세요.';
     if (canvas.hidden) return;
     const { cols, rows, minutes } = exposure();
     const width = 480, height = Math.round(width * rows / cols);
     canvas.width = width; canvas.height = height;
     const ctx = canvas.getContext('2d'), max = Math.max(1, ...minutes);
+    get('exposureMax').textContent = Math.max(...minutes) + '분';
     get('exposureHint').textContent += ' 최대 ' + Math.max(...minutes) + '분 · 위쪽은 방 모델의 북쪽 벽.';
     for (let y = 0; y < rows; y++) {
       for (let x = 0; x < cols; x++) {
