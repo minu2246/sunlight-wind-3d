@@ -778,9 +778,28 @@ function drawRoom3d() {
   parts.map((list, i) => { const all = list.map(b => withDist(b, i)); return { all, d: Math.min(...all.map(p => p.d)) }; }).sort((p, q) => q.d - p.d).forEach(({ all }) => {
     orderParts(all.filter(p => !p.b.face || decoVisible(p.b))).forEach(drawPart);
   });
+  // 창 유형을 3D에 그린다: 고정창=한 장 유리, 미닫이=겹친 두 짝(움직이는 짝이 열림 비율만큼 밀림), 여닫이=경첩 두 짝(열림 비율만큼 방 안으로 열림).
+  const drawSashes3d = win => {
+    const inn = scale(direction(WALLS[win.wall]), -1), half = win.width / 2, z0 = win.sill + .04, z1 = win.sill + win.height - .04;
+    const P = (u, d, z) => { const q = roomLocal(win, u); return { x: q.x + inn.x * d, y: q.y + inn.y * d, z }; };
+    const sash = (u0, u1, d0, d1) => [P(u0, d0, z0), P(u1, d1, z0), P(u1, d1, z1), P(u0, d0, z1)];
+    const draw = (pts, lw = 2.2) => { if (path(pts) === false) return; ctx.fillStyle = 'rgba(190,225,240,.2)'; ctx.fill(); ctx.strokeStyle = '#2b5a6b'; ctx.lineWidth = lw; ctx.stroke(); };
+    const handle = (u, d) => { const [h0, h1] = screen([P(u, d, win.sill + win.height * .45), P(u, d, win.sill + win.height * .6)]); if (h0 && h1) { ctx.beginPath(); ctx.moveTo(h0.x, h0.y); ctx.lineTo(h1.x, h1.y); ctx.strokeStyle = '#1b2f36'; ctx.lineWidth = 3; ctx.stroke(); } };
+    const open = win.openRatio ?? 1;
+    if (win.fixed) { draw(sash(-half + .03, half - .03, 0, 0), 3.4); return; }
+    if (win.openingType === 'casement') {
+      const t = open * 70 * Math.PI / 180, c = Math.cos(t) * half, d = Math.sin(t) * half;
+      draw(sash(-half, -half + c, 0, d)); draw(sash(half, half - c, 0, d));
+      if (open < .05) { handle(-.06, 0); handle(.06, 0); } else handle(-half + c - .03, d);
+      return;
+    }
+    const slide = Math.min(open, .5) / .5 * half * .92; // 미닫이는 창의 절반까지만 열리므로 열림 50% 이상이면 끝까지 민다
+    draw(sash(-.02, half - .03, 0, 0)); draw(sash(-half + .03 + slide, .03 + slide, .045, .045)); handle(.03 + slide - .04, .045);
+  };
   windows.forEach((win, i) => {
     const s = surfaces.find(s => s.wall === win.wall); if (near(s)) return;
     const [a, b] = winEnds(win); path(quad(win, a, b)); ctx.strokeStyle = i === settings.selectedWindow ? '#e4783d' : '#173d46'; ctx.lineWidth = 3; ctx.stroke();
+    drawSashes3d(win);
   });
   // 주풍이 창으로 들어오고(바람 받는 창) 나가는(반대쪽 창) 방향. 창 정면과 80° 넘게 비껴가면 그리지 않는다.
   if (inside) windows.forEach(win => {
