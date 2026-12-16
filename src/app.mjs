@@ -366,7 +366,7 @@ function drawMap(list, bearing, position, sun, target = 'map') {
   const home = importedBuildings?.find(building => building.id === homeId);
   const all = home ? [...list, home] : list;
   const extent = Math.max(37.5, ...all.flatMap(building => building.footprint.map(point => Math.max(Math.abs(point.x - room.center.x), Math.abs(point.y - room.center.y)) + 10)));
-  const unit = Math.min(width, height) / (2 * extent) * (mini ? 2.6 : mapZoom);
+  const unit = Math.min(width, height) / (2 * extent) * (mini ? 1 : mapZoom);
   if (!mini) mapTransform = { unit, width, height, center: { ...room.center } };
   const xy = p => ({ x: width / 2 + (p.x - room.center.x) * unit, y: height / 2 - (p.y - room.center.y) * unit });
   ctx.fillStyle = '#eef0ea'; ctx.fillRect(0, 0, width, height);
