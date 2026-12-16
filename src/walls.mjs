@@ -4,14 +4,34 @@ export const MAX_WALLS = 8;
 const num = (v, min, max, fallback) => { v = Number(v); return Number.isFinite(v) ? Math.max(min, Math.min(max, v)) : fallback; };
 const r2 = v => Math.round(v * 100) / 100;
 
+// 벽 조각에는 문을 하나 달 수 있다: doorState 'open'(열림)·'closed'(닫힘), doorW(문 폭), doorPos(벽 가운데에서 문 가운데까지 m).
+// 문이 없으면 이 필드들은 아예 없다(예전 저장·공유와 같은 모양).
+export const DOOR_STATES = ['open', 'closed'];
 export function sanitizeWall(w, half = { x: 6, y: 6 }) {
-  return { x: r2(num(w?.x, -half.x, half.x, 0)), y: r2(num(w?.y, -half.y, half.y, 0)), len: r2(num(w?.len, .3, 12, 2)),
+  const out = { x: r2(num(w?.x, -half.x, half.x, 0)), y: r2(num(w?.y, -half.y, half.y, 0)), len: r2(num(w?.len, .3, 12, 2)),
     thick: r2(num(w?.thick, .05, .5, .12)), rot: Math.round(num(w?.rot, -180, 180, 0)) };
+  if (DOOR_STATES.includes(w?.doorState) && out.len >= .6) {
+    out.doorState = w.doorState;
+    out.doorW = r2(num(w.doorW, .5, Math.min(1.5, out.len - .1), Math.min(.9, out.len - .1)));
+    const room = (out.len - out.doorW) / 2;
+    out.doorPos = r2(num(w.doorPos, -room, room, 0));
+  }
+  return out;
 }
 export const sanitizeWalls = (list, half) => Array.isArray(list) ? list.slice(0, MAX_WALLS).map(w => sanitizeWall(w, half)) : [];
 
-export const wallBoxes = (walls, height) => (walls ?? []).map(w => ({ x0: -w.len / 2, x1: w.len / 2, y0: -w.thick / 2, y1: w.thick / 2,
-  z0: 0, h: height, cx: w.x, cy: w.y, rot: w.rot, color: '#9d9a8e' }));
+const WALL_COLOR = '#9d9a8e', DOOR_HEIGHT = 2.05;
+export const wallBoxes = (walls, height) => (walls ?? []).flatMap(w => {
+  const make = (u0, u1, v, z0, h, color = WALL_COLOR) => ({ x0: u0, x1: u1, y0: -v, y1: v, z0, h, cx: w.x, cy: w.y, rot: w.rot, color });
+  if (!w.doorState) return [make(-w.len / 2, w.len / 2, w.thick / 2, 0, height)];
+  // 문 자리를 비우고 양옆 벽 + 문 위 인방. 닫힌 문은 얇은 갈색 문짝을 채운다.
+  const a = w.doorPos - w.doorW / 2, b = w.doorPos + w.doorW / 2, parts = [];
+  if (a - -w.len / 2 > .02) parts.push(make(-w.len / 2, a, w.thick / 2, 0, height));
+  if (w.len / 2 - b > .02) parts.push(make(b, w.len / 2, w.thick / 2, 0, height));
+  if (height > DOOR_HEIGHT) parts.push(make(a, b, w.thick / 2, DOOR_HEIGHT, height));
+  if (w.doorState === 'closed') parts.push(make(a, b, .045, 0, Math.min(DOOR_HEIGHT, height), '#9d724e'));
+  return parts;
+});
 
 // ㄱ자형 방의 잘려 나간 모서리: 어느 모서리(ne·nw·se·sw)를 얼마나(가로·세로 m) 막을지. 값이 없으면 예전 기본(북동 모서리, 방의 32.5%).
 const CORNERS = ['ne', 'nw', 'se', 'sw'];

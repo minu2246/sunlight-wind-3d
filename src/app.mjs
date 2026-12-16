@@ -1,4 +1,5 @@
 import { recommendVentilation } from './vent-forecast.mjs';
+import { buildRooms, doorsOf } from './rooms.mjs';
 import { MAX_WALLS, sanitizeWall, sanitizeWalls, wallBoxes, sanitizeNotch, sanitizeNotches, notchBoxes, touchesBox } from './walls.mjs';
 import { floorExposure, setupSunWorkspace } from './sun-workspace.mjs';
 let analysisState;
@@ -1489,7 +1490,7 @@ function updateAnalysis(next) {
   if (document.activeElement !== $('openPct')) $('openPct').value = Math.round((selected.openRatio ?? 1) * 100);
   if ($('roomShape')) $('roomShape').value = settings.roomShape ?? 'rectangle';
   if ($('partition')) $('partition').value = settings.partition ?? 'none';
-  syncWallUI(); syncNotchUI();
+  syncWallUI(); syncNotchUI(); syncRoomsInfo();
   if ($('windowReveal') && document.activeElement !== $('windowReveal')) $('windowReveal').value = selected.reveal ?? 0;
   if ($('openingType')) $('openingType').value = selected.openingType ?? 'sliding';
   if ($('ceilingHeight') && document.activeElement !== $('ceilingHeight')) $('ceilingHeight').value = ROOM_HEIGHT;
@@ -1511,22 +1512,30 @@ function updateAnalysis(next) {
 }
 
 // 환기 카드 그림: 방을 위에서 본 네모에 들어오는 바람(청록 실선 화살표)과 나가는 바람, 그 사이를 잇는 점선.
-function ventArrows(inlet, outlet) {
+function ventArrows(inlet, outlet, via = []) {
   const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg');
   svg.setAttribute('viewBox', '0 0 100 100'); svg.setAttribute('class', 'vent-arrows'); svg.setAttribute('role', 'img');
   svg.setAttribute('aria-label', '바람 경로: ' + inlet.name + (outlet ? ' 에서 ' + outlet.name : ''));
-  const pos = { north: [50, 22], south: [50, 78], west: [22, 50], east: [78, 50] }, into = { north: [0, 1], south: [0, -1], west: [1, 0], east: [-1, 0] };
+  const s = 56 / Math.max(room.width, room.depth), at = p => [50 + p.x * s, 50 - p.y * s], into = { north: [0, -1], south: [0, 1], west: [1, 0], east: [-1, 0] };
   const el = (tag, attrs) => { const n = document.createElementNS(NS, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); svg.append(n); return n; };
   svg.insertAdjacentHTML('beforeend', '<defs><marker id="ventHead" viewBox="0 0 6 6" refX="4" refY="3" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L6 3L0 6z" fill="#13a39b"/></marker></defs>');
-  el('rect', { x: 22, y: 22, width: 56, height: 56, fill: '#f6fbfb', stroke: '#173d46', 'stroke-width': 3 });
-  const pt = (w, k) => { const [x, y] = pos[w.wall], [dx, dy] = into[w.wall]; return [x + dx * k, y + dy * k]; };
+  el('rect', { x: 50 - room.width * s / 2, y: 50 - room.depth * s / 2, width: room.width * s, height: room.depth * s, fill: '#f6fbfb', stroke: '#173d46', 'stroke-width': 3 });
+  for (const b of structureParts().filter(b => (b.z0 ?? 0) < 1 && b.color !== '#9d724e')) { // 벽·막힌 모서리
+    const a = (b.rot || 0) * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a);
+    const pts = [[b.x0, b.y0], [b.x1, b.y0], [b.x1, b.y1], [b.x0, b.y1]].map(([u, v]) => at({ x: (b.cx || 0) + u * c + v * sn, y: (b.cy || 0) - u * sn + v * c }).join(',')).join(' ');
+    el('polygon', { points: pts, fill: '#9d9a8e' });
+  }
+  const dir = w => { const d = direction(WALLS[w.wall]); return [d.x, -d.y]; }; // 화살표가 가는 쪽(방 밖)
+  const spot = (w, k) => { const [x, y] = at(w.pos), [dx, dy] = dir(w); return [x + dx * k, y + dy * k]; };
   const line = (p, q, extra = {}) => el('line', { x1: p[0], y1: p[1], x2: q[0], y2: q[1], stroke: '#13a39b', 'stroke-width': 3.5, 'stroke-linecap': 'round', ...extra });
-  const inStart = pt(inlet, -18), inEnd = pt(inlet, 10);
-  line(inStart, inEnd, { 'marker-end': 'url(#ventHead)' });
+  const inEnd = spot(inlet, -9);
+  line(spot(inlet, 16), inEnd, { 'marker-end': 'url(#ventHead)' });
   if (outlet) {
-    const outStart = pt(outlet, 10), outEnd = pt(outlet, -18);
-    line(inEnd, outStart, { 'stroke-dasharray': '3 4', 'stroke-width': 2, opacity: .7 });
-    line(outStart, outEnd, { 'marker-end': 'url(#ventHead)' });
+    const outStart = spot(outlet, -9);
+    const route = [inEnd, ...via.map(d => at(d)), outStart];
+    el('polyline', { points: route.map(p => p.join(',')).join(' '), fill: 'none', stroke: '#13a39b', 'stroke-width': 2, 'stroke-dasharray': '3 4', opacity: .7 });
+    for (const d of via) { const [x, y] = at(d); el('circle', { cx: x, cy: y, r: 2.6, fill: '#13a39b' }); } // 지나는 문
+    line(outStart, spot(outlet, 16), { 'marker-end': 'url(#ventHead)' });
   }
   return svg;
 }
@@ -1545,16 +1554,18 @@ $('getVent').onclick = async () => {
       return;
     }
     const now = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 16);
+    const layout = currentRooms();
     const windows = analysisState.all.map((w, i) => ({ ...w, bearing: windowBearing(room, w.wall),
-      name: (w.name || '창문 ' + (i + 1)) + ' · ' + facing(w),
-      width: w.width * (w.openRatio ?? 1), zone: settings.partition === 'closed' ? { north: 'N', south: 'S' }[w.wall] : undefined }))
+      name: (w.name || '창문 ' + (i + 1)) + ' · ' + facing(w), pos: roomLocal(w, 0), room: layout.windowRoom(roomLocal(w, 0)),
+      width: w.width * (w.openRatio ?? 1) }))
       .filter(w => !w.fixed && w.width > 0);
-    const { missing, best } = recommendVentilation(data.hours, windows, { now, goal });
+    // 들이는 창과 내보내는 창은 같은 방이거나 열린 문으로 이어진 방에 있어야 맞통풍 경로가 된다(닫힌 문 뒤는 제외).
+    const { missing, best } = recommendVentilation(data.hours, windows, { now, goal, connected: (a, b) => layout.connected(a.room, b.room) });
     status.textContent = (best.length ? '조회 ' + new Date(data.fetchedAt).toLocaleTimeString('ko-KR', { timeZone: 'Asia/Seoul' }) :
       '지금부터 추천할 수 있는 시간대가 없습니다.') + (missing ? ' · 자료가 부족한 ' + missing + '개 시간 제외' : '');
     for (const { hour, inlet, outlet } of best) {
       const row = document.createElement('li'), text = document.createElement('span');
-      row.className = 'vent-card'; row.append(ventArrows(inlet, outlet), text);
+      row.className = 'vent-card'; row.append(ventArrows(inlet, outlet, outlet ? layout.route(inlet.room, outlet.room) ?? [] : []), text);
       text.textContent = hour.time.replace('T',' ') + ' KST · ' + inlet.name +
         (outlet ? ' → ' + outlet.name + ' · 맞통풍 후보' : ' · 단일 창문 환기') +
         ' · ' + labelBearing(hour.wind_direction_10m) + '에서 ' + hour.wind_speed_10m + 'm/s' +
@@ -1779,6 +1790,12 @@ for (const row of notchRows()) row.addEventListener('input', () => {
   settings.notches = notchRows().filter(r => r.querySelector('.notch-on').checked).map(r => ({ corner: r.dataset.corner, w: r.querySelector('.notch-w').value, d: r.querySelector('.notch-d').value }));
   settings.notches = sanitizeNotches(settings.notches, room.width, room.depth); settings.notch = undefined; render();
 });
+// 지금 구조(벽 조각·막힌 모서리·칸막이)로 나뉜 방과 문 연결.
+function currentRooms() { return buildRooms({ W: room.width, D: room.depth, boxes: structureParts(), doors: doorsOf(settings.walls, settings.partition) }); }
+function syncRoomsInfo() {
+  const r = currentRooms();
+  $('roomsInfo').textContent = r.count > 1 ? '방 ' + r.count + '개 · 열린 문으로 이어진 곳 ' + r.edges.length + '군데' + (r.edges.length ? '' : ' (환기 경로는 같은 방 안의 창끼리만)') : '';
+}
 function syncWallUI() {
   const walls = settings.walls ?? [], pick = $('wallPick');
   if (pick.options.length !== walls.length) pick.replaceChildren(...walls.map((_, i) => new Option('벽 ' + (i + 1), i)));
@@ -1787,6 +1804,8 @@ function syncWallUI() {
   for (const [id, key] of [['wallX', 'x'], ['wallY', 'y'], ['wallLen', 'len'], ['wallThick', 'thick'], ['wallRot', 'rot']]) {
     $(id).disabled = !w; if (w && document.activeElement !== $(id)) $(id).value = w[key];
   }
+  $('wallDoor').disabled = !w || w.len < .6; if (w && document.activeElement !== $('wallDoor')) $('wallDoor').value = w.doorState ?? 'none';
+  for (const [id, key] of [['wallDoorPos', 'doorPos'], ['wallDoorW', 'doorW']]) { $(id).disabled = !w?.doorState; if (document.activeElement !== $(id)) $(id).value = w?.doorState ? w[key] : ''; }
   $('deleteWall').disabled = !w; $('addWall').disabled = walls.length >= MAX_WALLS;
 }
 const wallHalf = () => ({ x: room.width / 2, y: room.depth / 2 });
@@ -1795,7 +1814,7 @@ $('addWall').onclick = () => {
   render(); $('wallPick').selectedIndex = settings.walls.length - 1; syncWallUI();
 };
 $('wallPick').onchange = syncWallUI;
-for (const [id, key] of [['wallX', 'x'], ['wallY', 'y'], ['wallLen', 'len'], ['wallThick', 'thick'], ['wallRot', 'rot']]) $(id).addEventListener('input', () => {
+for (const [id, key] of [['wallX', 'x'], ['wallY', 'y'], ['wallLen', 'len'], ['wallThick', 'thick'], ['wallRot', 'rot'], ['wallDoor', 'doorState'], ['wallDoorPos', 'doorPos'], ['wallDoorW', 'doorW']]) $(id).addEventListener(id === 'wallDoor' ? 'change' : 'input', () => {
   const i = $('wallPick').selectedIndex, w = settings.walls?.[i];
   if (!w || $(id).value === '') return;
   settings.walls[i] = sanitizeWall({ ...w, [key]: $(id).value }, wallHalf()); render();
