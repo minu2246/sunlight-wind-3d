@@ -74,8 +74,16 @@ export function buildRooms({ W, D, boxes = [], doors = [] }) {
     return null;
   };
   const roomIds = sizes.map((n, id) => id).filter(real);
+  // 방마다 넓이와 방 안의 대표 점(무게중심에 가장 가까운 칸). 이름·용도를 붙일 때 쓴다.
+  const acc = sizes.map(() => ({ x: 0, y: 0 })), cellArea = W / cols * D / rows;
+  label.forEach((id, i) => { if (id >= 0) { const p = centre(i % cols, Math.floor(i / cols)); acc[id].x += p.x; acc[id].y += p.y; } });
+  const list = roomIds.map(id => {
+    const cx = acc[id].x / sizes[id], cy = acc[id].y / sizes[id]; let best = null, bd = Infinity;
+    label.forEach((l, i) => { if (l === id) { const p = centre(i % cols, Math.floor(i / cols)), d = (p.x - cx) ** 2 + (p.y - cy) ** 2; if (d < bd) { bd = d; best = p; } } });
+    return { id, area: sizes[id] * cellArea, x: best.x, y: best.y };
+  });
   return {
-    count: roomIds.length, edges,
+    count: roomIds.length, edges, list,
     labelAt,
     // 창문 바로 안쪽(방 가운데 쪽으로 30cm) 점이 속한 방. 막힌 곳이면 50cm 쪽도 본다. 못 찾으면 -1.
     windowRoom(pos) {

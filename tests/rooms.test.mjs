@@ -74,3 +74,16 @@ test('환기 추천: 이어진 방의 창만 출구로 쓴다', () => {
   assert.equal(recommendVentilation([hour], wins, { ...opt, connected: () => false }).best[0].outlet, undefined);
   assert.equal(recommendVentilation([hour], wins, { ...opt, connected: () => true }).best[0].outlet.id, 'n');
 });
+
+test('문 열리는 쪽 뒤집기·방 이름·방 목록', async () => {
+  const { sanitizeRoomNames } = await import('../src/walls.mjs');
+  assert.equal(sanitizeWall({ len: 2, doorState: 'open', doorFlip: '1' }).doorFlip, true);
+  assert.equal(sanitizeWall({ len: 2, doorState: 'open' }).doorFlip, undefined);
+  assert.equal(sanitizeWall({ len: 2, doorFlip: true }).doorFlip, undefined); // 문이 없으면 버린다
+  assert.deepEqual(sanitizeRoomNames([{ x: 1, y: 2, name: ' 안방 ', use: '침실' }, { x: 0, y: 0, name: '', use: '없음' }]), [{ x: 1, y: 2, name: '안방', use: '침실' }]);
+  const wall = { x: 0, y: 0, rot: 90, len: 5, thick: .25, doorState: 'closed', doorW: .9, doorPos: 0 };
+  const r = buildRooms({ W: 6, D: 5, boxes: wallBoxes([wall], 2.5), doors: doorsOf([wall]) });
+  assert.equal(r.list.length, 2);
+  assert.ok(r.list[0].area + r.list[1].area > 26 && r.list[0].area + r.list[1].area < 30); // 벽 자리를 뺀 넓이
+  assert.ok(r.list.every(e => r.labelAt(e.x, e.y) === e.id)); // 대표 점은 그 방 안에 있다
+});
