@@ -12,3 +12,16 @@ export const sanitizeWalls = (list, half) => Array.isArray(list) ? list.slice(0,
 
 export const wallBoxes = (walls, height) => (walls ?? []).map(w => ({ x0: -w.len / 2, x1: w.len / 2, y0: -w.thick / 2, y1: w.thick / 2,
   z0: 0, h: height, cx: w.x, cy: w.y, rot: w.rot, color: '#9d9a8e' }));
+
+// ㄱ자형 방의 잘려 나간 모서리: 어느 모서리(ne·nw·se·sw)를 얼마나(가로·세로 m) 막을지. 값이 없으면 예전 기본(북동 모서리, 방의 32.5%).
+const CORNERS = ['ne', 'nw', 'se', 'sw'];
+export function sanitizeNotch(n, W, D) {
+  const lo = .5;
+  return { corner: CORNERS.includes(n?.corner) ? n.corner : 'ne',
+    w: r2(num(n?.w, lo, Math.max(lo, W - lo), W * .325)), d: r2(num(n?.d, lo, Math.max(lo, D - lo), D * .325)) };
+}
+export function notchBox(notch, W, D, height) {
+  const { corner, w, d } = sanitizeNotch(notch, W, D), east = corner.endsWith('e'), north = corner.startsWith('n');
+  return { x0: east ? W / 2 - w : -W / 2, x1: east ? W / 2 : -W / 2 + w, y0: north ? D / 2 - d : -D / 2, y1: north ? D / 2 : -D / 2 + d,
+    z0: 0, h: height, cx: 0, cy: 0, rot: 0, color: '#9d9a8e' };
+}

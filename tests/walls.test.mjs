@@ -41,3 +41,31 @@ test('공유 링크에 벽 조각이 실리고 예전 링크는 벽 없음', () 
   const none = decodeShare(encodeShare({ ...state, settings: { ...state.settings, walls: [] } }));
   assert.equal(none.settings.walls, undefined);
 });
+
+test('창 열림 비율이 공유 링크에 실린다(1이면 생략)', () => {
+  const win = (extra = {}) => ({ wall: 'south', width: 1.8, height: 1.2, sill: .9, offset: 0, ...extra });
+  const state = ws => ({ place: { name: '집', lat: 37.5, lon: 127 }, home: { x: 0, y: 0 }, anchor: { x: 0, y: 0 }, settings: { roomWidth: 6, roomDepth: 5, furniture: [], windows: ws } });
+  const back = decodeShare(encodeShare(state([win({ openRatio: .4 }), win(), win({ openRatio: 0 })]))).settings.windows;
+  assert.equal(back[0].openRatio, .4);
+  assert.equal(back[1].openRatio, undefined);
+  assert.equal(back[2].openRatio, 0);
+});
+
+import { sanitizeNotch, notchBox } from '../src/walls.mjs';
+
+test('ㄱ자 막힌 모서리: 기본값·범위·네 모서리 위치', () => {
+  assert.deepEqual(sanitizeNotch(undefined, 6, 5), { corner: 'ne', w: 1.95, d: 1.63 });
+  assert.deepEqual(sanitizeNotch({ corner: 'zz', w: 99, d: 0 }, 6, 5), { corner: 'ne', w: 5.5, d: .5 });
+  const at = corner => { const b = notchBox({ corner, w: 2, d: 1 }, 6, 5, 2.8); return [b.x0, b.x1, b.y0, b.y1]; };
+  assert.deepEqual(at('ne'), [1, 3, 1.5, 2.5]);
+  assert.deepEqual(at('nw'), [-3, -1, 1.5, 2.5]);
+  assert.deepEqual(at('se'), [1, 3, -2.5, -1.5]);
+  assert.deepEqual(at('sw'), [-3, -1, -2.5, -1.5]);
+});
+
+test('공유 링크에 막힌 모서리가 ㄱ자일 때만 실린다', () => {
+  const st = (shape, notch) => ({ place: { name: '집', lat: 37.5, lon: 127 }, home: { x: 0, y: 0 }, anchor: { x: 0, y: 0 },
+    settings: { roomWidth: 6, roomDepth: 5, furniture: [], windows: [], roomShape: shape, notch } });
+  assert.deepEqual(decodeShare(encodeShare(st('l', { corner: 'sw', w: 2, d: 1 }))).settings.notch, { corner: 'sw', w: 2, d: 1 });
+  assert.equal(decodeShare(encodeShare(st('rectangle', { corner: 'sw', w: 2, d: 1 }))).settings.notch, undefined);
+});
