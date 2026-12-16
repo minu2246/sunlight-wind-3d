@@ -1,3 +1,4 @@
+import { ventilationForecast } from './src/vent-forecast.mjs';
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { resolve, extname, sep } from 'node:path';
@@ -8,10 +9,11 @@ const root = process.cwd();
 const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.md': 'text/plain; charset=utf-8' };
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
-  if (['/api/places', '/api/buildings', '/api/wind'].includes(url.pathname)) {
+  if (['/api/places', '/api/buildings', '/api/wind', '/api/ventilation'].includes(url.pathname)) {
     try {
       const value = url.pathname === '/api/places' ? await searchPlaces(url.searchParams.get('q'))
         : url.pathname === '/api/wind' ? await windClimate(url.searchParams.get('lat'), url.searchParams.get('lon'))
+        : url.pathname === '/api/ventilation' ? await ventilationForecast(url.searchParams.get('lat'), url.searchParams.get('lon'))
         : await nearbyBuildings(url.searchParams.get('lat'), url.searchParams.get('lon'));
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }).end(JSON.stringify(value));
     } catch (error) {

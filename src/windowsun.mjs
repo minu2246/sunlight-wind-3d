@@ -44,7 +44,14 @@ export function openingSun({ room, win, floor = 1, floorHeight = 2.8, sun, build
     for (let r = 0; r < rows; r++) {
       const local = win.sill + (r + .5) * win.height / rows, z = storey + local;
       let state = 'L';
-      if (awning && rayHitsBox({ x: u, y: 0, z: local }, awning.dir, awning.box) !== false) { state = 'A'; note('A', { kind: 'awning', id: null, name: '차양·발코니' }); }
+      const facing = dot(s, normal);
+      const reveal = win.reveal || 0;
+      const edgeU = u + reveal * dot(s, tangent) / facing;
+      const edgeZ = local + reveal * tan / facing;
+      if (reveal && (Math.abs(edgeU) > win.width / 2 || edgeZ > win.sill + win.height)) {
+        state = 'R'; note('R', { kind: 'reveal', id: null, name: '창틀·벽 깊이' });
+      }
+      else if (awning && rayHitsBox({ x: u, y: 0, z: local }, awning.dir, awning.box) !== false) { state = 'A'; note('A', { kind: 'awning', id: null, name: '차양·발코니' }); }
       else {
         let unknown = null, blocker = null;
         for (const hit of hits) {
@@ -70,6 +77,7 @@ export function openingSun({ room, win, floor = 1, floorHeight = 2.8, sun, build
     : !top ? '직사광 차단'
     : top.kind === 'unknown' ? `${top.name} 높이 미상`
     : top.kind === 'terrain' ? '지형(산·언덕) 차폐'
+    : top.kind === 'reveal' ? '창틀·벽 깊이로 차폐'
     : top.kind === 'awning' ? '차양·발코니가 가림'
     : `${top.name} 차폐${HEIGHT_NOTE(top.building)}`;
   return { cols, rows, ratio, unknownRatio, cells, blockers, status, possible: status === 'lit' ? true : status === 'unknown' ? null : false, reason };
