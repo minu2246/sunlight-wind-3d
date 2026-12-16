@@ -1060,6 +1060,7 @@ function drawRoom(list, sun, floor) {
     ctx.font = '11px sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = 'rgba(255,255,255,.75)'; ctx.fillRect(c.x - tw / 2 - 2, c.y - 8, tw + 4, 15);
     ctx.fillStyle = '#2c2a26'; ctx.fillText(label, c.x, c.y + 4);
   });
+  drawWallOverlay(ctx, xy, unit);
   // 가구별 오늘 햇빛 시간(10분 간격)
   const daySamples = settings.furniture.length ? furnitureDay(windows, list, floor) : [];
   $('furnitureList').replaceChildren(...settings.furniture.map((f, i) => {
@@ -1126,15 +1127,53 @@ const wallAt = p => {
   }
   return -1;
 };
-let dragWall = null;
+let dragWall = null, selectedWall = -1;
+// 벽 조각 로컬 좌표(u 길이, v 두께 방향)를 방 좌표로. 단위: m.
+const wallWorld = (w, u, v) => { const a = w.rot * Math.PI / 180; return { x: w.x + u * Math.cos(a) + v * Math.sin(a), y: w.y - u * Math.sin(a) + v * Math.cos(a) }; };
+// 설계도처럼: 문은 경첩 쪽에서 열린 문짝과 쓸린 자리(호)를 그리고, 선택한 벽에는 끝 점(길이·각도)과 문 점(문 위치)을 붙인다.
+function drawWallOverlay(ctx, xy, unit) {
+  const path = pts => { ctx.beginPath(); pts.forEach((p, i) => { const q = xy(p); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); }); };
+  (settings.walls ?? []).forEach((w, i) => {
+    if (w.doorState) {
+      const a0 = w.doorPos - w.doorW / 2, a1 = w.doorPos + w.doorW / 2, hinge = wallWorld(w, a0, 0);
+      const arc = Array.from({ length: 13 }, (_, k) => { const t = k / 12 * Math.PI / 2; return wallWorld(w, a0 + w.doorW * Math.cos(t), w.doorW * Math.sin(t)); });
+      ctx.save(); ctx.lineCap = 'round'; ctx.strokeStyle = '#d99a2b'; ctx.lineWidth = 2;
+      if (w.doorState === 'open') { path(arc); ctx.stroke(); path([hinge, wallWorld(w, a0, w.doorW)]); ctx.lineWidth = 3; ctx.stroke(); }
+      else { ctx.setLineDash([3, 3]); ctx.globalAlpha = .6; path(arc); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1; path([hinge, wallWorld(w, a1, 0)]); ctx.lineWidth = 3; ctx.stroke(); }
+      ctx.restore();
+    }
+    if (i !== selectedWall) return;
+    ctx.save(); ctx.strokeStyle = '#e4783d'; ctx.lineWidth = 2; ctx.setLineDash([5, 3]);
+    path([[-w.len / 2, -w.thick / 2], [w.len / 2, -w.thick / 2], [w.len / 2, w.thick / 2], [-w.len / 2, w.thick / 2]].map(([u, v]) => wallWorld(w, u, v))); ctx.closePath(); ctx.stroke(); ctx.restore();
+    for (const h of wallHandles(w)) { const q = xy(h); ctx.beginPath(); ctx.arc(q.x, q.y, 6, 0, Math.PI * 2); ctx.fillStyle = h.kind === 'door' ? '#2f8f83' : '#fff'; ctx.fill(); ctx.lineWidth = 2.5; ctx.strokeStyle = h.kind === 'door' ? '#fff' : '#e4783d'; ctx.stroke(); }
+  });
+}
+const wallHandles = w => [{ kind: 'end0', ...wallWorld(w, -w.len / 2, 0) }, { kind: 'end1', ...wallWorld(w, w.len / 2, 0) }, ...(w.doorState ? [{ kind: 'door', ...wallWorld(w, w.doorPos, 0) }] : [])];
+const handleAt = p => {
+  const w = settings.walls?.[selectedWall]; if (!w || !roomTransform) return null;
+  const r = 12 / roomTransform.unit; // 화면 12px 안
+  return wallHandles(w).filter(h => Math.hypot(h.x - p.x, h.y - p.y) <= r).sort((a, b) => (a.kind === 'door') - (b.kind === 'door'))[0]?.kind ?? null;
+};
+// 끝 점을 끌면 반대쪽 끝은 고정하고 길이·각도를 바꾼다(0°·90° 가까이에서 달라붙음).
+function dragWallEnd(w, kind, p) {
+  const s = kind === 'end1' ? 1 : -1, a = w.rot * Math.PI / 180, F = { x: w.x - s * w.len / 2 * Math.cos(a), y: w.y + s * w.len / 2 * Math.sin(a) };
+  let dx = s * (p.x - F.x), dy = s * (p.y - F.y), len = Math.hypot(dx, dy), rot = Math.atan2(-dy, dx) * 180 / Math.PI;
+  if (len < .3) return w;
+  const near = Math.round(rot / 90) * 90; if (Math.abs(rot - near) <= 4) rot = near;
+  const b = rot * Math.PI / 180; len = Math.round(len * 10) / 10;
+  return { ...w, len, rot: Math.round(rot) > 180 ? -180 : Math.round(rot), x: F.x + s * len / 2 * Math.cos(b), y: F.y - s * len / 2 * Math.sin(b) };
+}
 roomCanvas.addEventListener('pointerdown', event => {
   if (event.button !== 0) return; // 창문·가구 추가·이동은 왼쪽 버튼(터치·펜 포함)만
   if (!roomTransform) return;
   // 가구가 벽에 붙어 있어도 가구를 먼저 잡는다(안 그러면 벽 가까이 누를 때 창문이 생긴다).
   const p = roomPoint(event), fi = furnitureAt(p);
   if (fi >= 0) { const f = settings.furniture[fi]; selectedFurniture = fi; dragFurniture = { index: fi, dx: p.x - f.x, dy: p.y - f.y }; roomCanvas.setPointerCapture(event.pointerId); render(); return; }
+  const hk = handleAt(p);
+  if (hk) { dragWall = { index: selectedWall, mode: hk }; roomCanvas.setPointerCapture(event.pointerId); return; }
   const wi = wallAt(p);
-  if (wi >= 0) { const w = settings.walls[wi]; $('wallPick').selectedIndex = wi; dragWall = { index: wi, dx: p.x - w.x, dy: p.y - w.y }; roomCanvas.setPointerCapture(event.pointerId); render(); return; }
+  if (wi >= 0) { const w = settings.walls[wi]; selectedWall = wi; $('wallPick').selectedIndex = wi; dragWall = { index: wi, mode: 'move', dx: p.x - w.x, dy: p.y - w.y }; roomCanvas.setPointerCapture(event.pointerId); render(); return; }
+  if (selectedWall >= 0) { selectedWall = -1; render(); }
   const hit = roomHit(event);
   if (hit.distance > .8) { if (selectedFurniture >= 0) { selectedFurniture = -1; render(); } return; }
   let index = settings.windows.findIndex(w => w.wall === hit.wall && Math.abs(w.offset - hit.offset) <= w.width / 2 + .2);
@@ -1143,7 +1182,11 @@ roomCanvas.addEventListener('pointerdown', event => {
 });
 roomCanvas.addEventListener('pointermove', event => {
   if (dragFurniture) { const p = roomPoint(event), f = settings.furniture[dragFurniture.index]; Object.assign(f, keepInside({ ...f, x: p.x - dragFurniture.dx, y: p.y - dragFurniture.dy }, room.width, room.depth)); render(); return; }
-  if (dragWall) { const p = roomPoint(event); settings.walls[dragWall.index] = sanitizeWall({ ...settings.walls[dragWall.index], x: p.x - dragWall.dx, y: p.y - dragWall.dy }, wallHalf()); render(); return; }
+  if (dragWall) {
+    const p = roomPoint(event), w = settings.walls[dragWall.index], m = dragWall.mode;
+    settings.walls[dragWall.index] = sanitizeWall(m === 'move' ? { ...w, x: p.x - dragWall.dx, y: p.y - dragWall.dy } : m === 'door' ? { ...w, doorPos: (p.x - w.x) * Math.cos(w.rot * Math.PI / 180) - (p.y - w.y) * Math.sin(w.rot * Math.PI / 180) } : dragWallEnd(w, m, p), wallHalf());
+    render(); return;
+  }
   if (dragWindow === null) return;
   const hit = roomHit(event), w = settings.windows[dragWindow];
   Object.assign(w, fitWindow({ ...w, wall: hit.wall, offset: hit.offset }));
@@ -1813,20 +1856,22 @@ function syncWallUI() {
   }
   $('wallDoor').disabled = !w || w.len < .6; if (w && document.activeElement !== $('wallDoor')) $('wallDoor').value = w.doorState ?? 'none';
   for (const [id, key] of [['wallDoorPos', 'doorPos'], ['wallDoorW', 'doorW']]) { $(id).disabled = !w?.doorState; if (document.activeElement !== $(id)) $(id).value = w?.doorState ? w[key] : ''; }
-  $('deleteWall').disabled = !w; $('addWall').disabled = walls.length >= MAX_WALLS;
+  $('deleteWall').disabled = !w; $('addWall').disabled = $('addDoorWall').disabled = walls.length >= MAX_WALLS;
 }
 const wallHalf = () => ({ x: room.width / 2, y: room.depth / 2 });
-$('addWall').onclick = () => {
-  settings.walls = [...(settings.walls ?? []), sanitizeWall({ len: Math.min(2, room.width / 2) }, wallHalf())];
-  render(); $('wallPick').selectedIndex = settings.walls.length - 1; syncWallUI();
+const addWallPiece = extra => {
+  settings.walls = [...(settings.walls ?? []), sanitizeWall({ len: Math.min(2, room.width / 2), ...extra }, wallHalf())];
+  selectedWall = settings.walls.length - 1; render(); $('wallPick').selectedIndex = selectedWall; syncWallUI();
 };
-$('wallPick').onchange = syncWallUI;
+$('addWall').onclick = () => addWallPiece();
+$('addDoorWall').onclick = () => addWallPiece({ len: Math.min(2.4, room.width / 2), doorState: 'open', doorW: .9 });
+$('wallPick').onchange = () => { selectedWall = $('wallPick').selectedIndex; render(); };
 for (const [id, key] of [['wallX', 'x'], ['wallY', 'y'], ['wallLen', 'len'], ['wallThick', 'thick'], ['wallRot', 'rot'], ['wallDoor', 'doorState'], ['wallDoorPos', 'doorPos'], ['wallDoorW', 'doorW']]) $(id).addEventListener(id === 'wallDoor' ? 'change' : 'input', () => {
   const i = $('wallPick').selectedIndex, w = settings.walls?.[i];
   if (!w || $(id).value === '') return;
   settings.walls[i] = sanitizeWall({ ...w, [key]: $(id).value }, wallHalf()); render();
 });
-$('deleteWall').onclick = () => { settings.walls = settings.walls.filter((_, j) => j !== $('wallPick').selectedIndex); render(); };
+$('deleteWall').onclick = () => { settings.walls = settings.walls.filter((_, j) => j !== $('wallPick').selectedIndex); selectedWall = -1; render(); };
 $('roomShape').onchange = event => { settings.roomShape = event.target.value; render(); };
 $('partition').onchange = event => { settings.partition = event.target.value; render(); };
 try { $('firstRun').hidden = localStorage.getItem('sunlight-intro-seen') === '1'; } catch { $('firstRun').hidden = false; }
