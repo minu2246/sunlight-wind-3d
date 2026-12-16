@@ -1,4 +1,5 @@
 import { recommendVentilation } from './vent-forecast.mjs';
+import { MAX_WALLS, sanitizeWall, sanitizeWalls, wallBoxes } from './walls.mjs';
 import { floorExposure, setupSunWorkspace } from './sun-workspace.mjs';
 let analysisState;
 const roomHistory = { undo: [], redo: [], before: null };
@@ -1042,6 +1043,7 @@ function drawRoom(list, sun, floor) {
   // 가구: 윗면에 해가 들면 노랗게(닿는 몫만큼 진하게). 선택한 가구는 주황 테두리.
   // 낮은 가구(러그 등)부터 칠해 위에 놓인 가구가 보이게.
   const poly = pts => { ctx.beginPath(); pts.forEach((p, j) => { const q = xy(p); j ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); }); ctx.closePath(); };
+  for (const b of structures) { poly(partCorners(b)); ctx.fillStyle = b.color; ctx.fill(); ctx.strokeStyle = 'rgba(40,30,20,.45)'; ctx.lineWidth = 1; ctx.stroke(); } // ㄱ자 모서리·칸막이·벽 조각
   settings.furniture.map((f, i) => i).sort((a, c) => sizeOf(settings.furniture[a]).h - sizeOf(settings.furniture[c]).h).forEach(i => {
     const f = settings.furniture[i], spec = { ...FURNITURE[f.type], ...sizeOf(f) };
     // 가구 밑 그림자(살짝 오른쪽 아래로 번짐), 그다음 위에서 보면 높은 부품이 위에 보이므로 낮은 것부터 칠한다.
@@ -1435,7 +1437,7 @@ async function restoreShare(code = new URLSearchParams(location.hash.slice(1)).g
   const s = state.settings;
   settings.roomWidth = s.roomWidth; settings.roomDepth = s.roomDepth; applyRoomSize(); // 창문 맞춤보다 먼저
   settings.furniture = s.furniture.map(f => keepInside(f, room.width, room.depth)); selectedFurniture = -1;
-  settings.floorHeight = s.floorHeight ?? 2.8; settings.ceilingHeight = s.ceilingHeight; settings.roomShape = s.roomShape; settings.partition = s.partition;
+  settings.floorHeight = s.floorHeight ?? 2.8; settings.ceilingHeight = s.ceilingHeight; settings.roomShape = s.roomShape; settings.partition = s.partition; settings.walls = sanitizeWalls(s.walls, { x: room.width / 2, y: room.depth / 2 });
   if (s.windows.length) { settings.windows = s.windows.map(fitWindow); settings.selectedWindow = s.selectedWindow ?? 0; initWindows(); }
   for (const id of ['rotation', 'floor', 'minute', 'date']) if (s[id] !== undefined) { $(id).value = s[id]; settings[id] = $(id).value || settings[id]; }
   $('placeQuery').value = state.place.name; searchResults = [state.place];
@@ -1468,6 +1470,7 @@ function updateAnalysis(next) {
   if ($('fixedWindow')) $('fixedWindow').checked = selected.fixed === true;
   if ($('roomShape')) $('roomShape').value = settings.roomShape ?? 'rectangle';
   if ($('partition')) $('partition').value = settings.partition ?? 'none';
+  syncWallUI();
   if ($('windowReveal') && document.activeElement !== $('windowReveal')) $('windowReveal').value = selected.reveal ?? 0;
   if ($('openingType')) $('openingType').value = selected.openingType ?? 'sliding';
   if ($('ceilingHeight') && document.activeElement !== $('ceilingHeight')) $('ceilingHeight').value = ROOM_HEIGHT;
@@ -1656,7 +1659,7 @@ $('alignFurniture').onclick = () => {
   render();
 };
 const captureRoom = () => JSON.stringify({ roomWidth: settings.roomWidth, roomDepth: settings.roomDepth,
-  floorHeight: settings.floorHeight, ceilingHeight: settings.ceilingHeight, roomShape: settings.roomShape, partition: settings.partition, windows: settings.windows,
+  floorHeight: settings.floorHeight, ceilingHeight: settings.ceilingHeight, roomShape: settings.roomShape, partition: settings.partition, walls: settings.walls ?? [], windows: settings.windows,
   furniture: settings.furniture, selectedWindow: settings.selectedWindow, anchor: roomAnchor });
 const syncHistory = () => { $('undoRoom').disabled = !roomHistory.undo.length; $('redoRoom').disabled = !roomHistory.redo.length; };
 function beginRoomEdit(event) {
@@ -1703,12 +1706,35 @@ function structureParts() {
   const box = (x0,x1,y0,y1,z0,top,color='#9d9a8e') => ({x0,x1,y0,y1,z0,h:top,cx:0,cy:0,rot:0,color});
   const parts = [];
   if (settings.roomShape === 'l') parts.push(box(w * .35,w,d * .35,d,0,h));
+  parts.push(...wallBoxes(settings.walls, h));
   if (settings.partition === 'open' || settings.partition === 'closed') {
     parts.push(box(-w,-.4,-.06,.06,0,h), box(.4,w,-.06,.06,0,h), box(-.4,.4,-.06,.06,2.05,h));
     if (settings.partition === 'closed') parts.push(box(-.4,.4,-.045,.045,0,2.05,'#9d724e'));
   }
   return parts;
 }
+function syncWallUI() {
+  const walls = settings.walls ?? [], pick = $('wallPick');
+  if (pick.options.length !== walls.length) pick.replaceChildren(...walls.map((_, i) => new Option('벽 ' + (i + 1), i)));
+  const i = Math.max(0, Math.min(pick.selectedIndex, walls.length - 1)), w = walls[i];
+  if (w) pick.selectedIndex = i;
+  for (const [id, key] of [['wallX', 'x'], ['wallY', 'y'], ['wallLen', 'len'], ['wallThick', 'thick'], ['wallRot', 'rot']]) {
+    $(id).disabled = !w; if (w && document.activeElement !== $(id)) $(id).value = w[key];
+  }
+  $('deleteWall').disabled = !w; $('addWall').disabled = walls.length >= MAX_WALLS;
+}
+const wallHalf = () => ({ x: room.width / 2, y: room.depth / 2 });
+$('addWall').onclick = () => {
+  settings.walls = [...(settings.walls ?? []), sanitizeWall({ len: Math.min(2, room.width / 2) }, wallHalf())];
+  render(); $('wallPick').selectedIndex = settings.walls.length - 1; syncWallUI();
+};
+$('wallPick').onchange = syncWallUI;
+for (const [id, key] of [['wallX', 'x'], ['wallY', 'y'], ['wallLen', 'len'], ['wallThick', 'thick'], ['wallRot', 'rot']]) $(id).addEventListener('input', () => {
+  const i = $('wallPick').selectedIndex, w = settings.walls?.[i];
+  if (!w || $(id).value === '') return;
+  settings.walls[i] = sanitizeWall({ ...w, [key]: $(id).value }, wallHalf()); render();
+});
+$('deleteWall').onclick = () => { settings.walls = settings.walls.filter((_, j) => j !== $('wallPick').selectedIndex); render(); };
 $('roomShape').onchange = event => { settings.roomShape = event.target.value; render(); };
 $('partition').onchange = event => { settings.partition = event.target.value; render(); };
 try { $('firstRun').hidden = localStorage.getItem('sunlight-intro-seen') === '1'; } catch { $('firstRun').hidden = false; }
