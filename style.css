@@ -119,6 +119,8 @@ details.howto.guide>summary:hover{background:#ffe9c4}
 .room-overlay .north{position:absolute;top:30px;right:8px;font-size:11px;font-weight:800;color:#173d46}
 .mini-card{display:grid;gap:2px;padding:8px 10px;font-size:11.5px;color:var(--muted);border-top:1px solid var(--line)}.mini-card strong{color:var(--ink);font-size:12.5px}
 @media(max-width:700px){.room-overlay{width:150px}.win-total strong{font-size:28px}}
+details.howto.awning-fold>.awning-tools{margin-top:8px}
+details.howto.awning-fold{grid-column:1/-1}
 .analysis-panel { grid-column: 1 / -1; }
 .analysis-controls, .play-controls { display: flex; flex-wrap: wrap; gap: .5rem; align-items: end; }
 .analysis-controls { margin-block: .75rem; }
