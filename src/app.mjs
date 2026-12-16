@@ -970,6 +970,13 @@ function pick3d(event) {
     if (Math.abs(along) > (s.axis === 'y' ? room.width : room.depth) / 2 || p.z < 0 || p.z > ROOM_HEIGHT) continue;
     best = { t, wall: s.wall, offset: along, z: p.z };
   }
+  if (settings.roomShape === 'free') currentPoly().forEach((_, i) => { // 윤곽 변 벽: 안쪽 면만(눈이 벽 안쪽에서 바깥을 보는 방향), 사각형 벽과 겹치면 사각형 벽이 이긴다
+    const f = wallFrame(room, 'p' + i), n = direction(f.angle), dn = d.x * n.x + d.y * n.y; if (dn <= 1e-9) return;
+    const t = ((f.mid.x - c.eye.x) * n.x + (f.mid.y - c.eye.y) * n.y) / dn; if (!(t > 0) || (best && best.t <= t + 1e-6)) return;
+    const p = { x: c.eye.x + d.x * t, y: c.eye.y + d.y * t, z: c.eye.z + d.z * t }, along = (p.x - f.mid.x) * f.along.x + (p.y - f.mid.y) * f.along.y;
+    if (Math.abs(along) > f.len / 2 || p.z < 0 || p.z > ROOM_HEIGHT) return;
+    best = { t, wall: 'p' + i, offset: along, z: p.z };
+  });
   return best;
 }
 function ray3d(event) {
@@ -1410,7 +1417,7 @@ function drawWind(windows, list, floor) {
   ctx.fillStyle = '#385058'; ctx.font = '700 10px system-ui'; ctx.fillText(`무풍`, cx, cy - 5); ctx.fillText(`${Math.round(season.calm * 100)}%`, cx, cy + 6);
   const pct = f => `${Math.round(f * 100)}%`;
   const results = windows.map(w => windowWind({ room, win: w, floor, floorHeight: sanitizeFloorHeight(settings.floorHeight), season, buildings: list }));
-  const vent = roomVentilation(results, windows, season);
+  const vent = roomVentilation(results, windows.map(w => ({ ...w, angle: wallFrame(room, w.wall).angle })), season);
   const ventText = vent.kind === 'opposite' ? `맞통풍 가능: 마주 보는 창으로 바람이 지나는 시간 ${pct(vent.opposite)}${vent.adjacent ? ` (이웃한 벽 창 ${pct(vent.adjacent)} 추가)` : ''}`
     : vent.kind === 'adjacent' ? `맞통풍 보통: 이웃한 벽 창으로 바람이 지나는 시간 ${pct(vent.share)}`
     : vent.kind === 'single' ? '창이 한 벽에만 있어 한쪽 환기(약함). 다른 벽에 창을 추가하면 맞통풍을 볼 수 있습니다'
@@ -1970,7 +1977,7 @@ function remapEdgeWindows(oldPoly, newPoly, mapEdge) {
     if (!isEdgeWall(w.wall) || edgeIndex(w.wall) >= oldPoly.length) continue;
     const pos = windowPosition(oldRoom, w.wall, w.offset), ne = mapEdge(edgeIndex(w.wall), pos), f = wallFrame(newRoom, 'p' + ne);
     w.wall = 'p' + ne; w.offset = (pos.x - f.mid.x) * f.along.x + (pos.y - f.mid.y) * f.along.y;
-  }
+  }  wallOptKey = '\0'; selectWindow(settings.selectedWindow ?? 0); // 선택한 창의 폼 값(벽·위치)도 새 변에 맞춘다
 }
 function currentPoly() { return settings.poly?.length >= 3 ? settings.poly : defaultPoly(room.width, room.depth); }
 function currentNotches() { return settings.notches ?? (settings.notch ? [settings.notch] : [{}]); }
