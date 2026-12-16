@@ -9,13 +9,20 @@ const num = (v, min, max) => { v = Number(v); return Number.isFinite(v) && v >= 
 const point = p => p && num(p.x, -1000, 1000) !== undefined && num(p.y, -1000, 1000) !== undefined ? { x: +p.x, y: +p.y } : null;
 const round = p => p && { x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10 };
 
-export function encodeShare({ place, home, anchor, settings }) {
+function validHeights(entries) {
+  if (!Array.isArray(entries)) return undefined;
+  return entries.slice(0, 250).filter(entry => Array.isArray(entry) && typeof entry[0] === 'string'
+    && entry[0].length <= 160 && typeof entry[1] === 'number' && Number.isFinite(entry[1])
+    && entry[1] >= 1 && entry[1] <= 300);
+}
+
+export function encodeShare({ place, home, anchor, settings, heights }) {
   const s = { roomWidth: +settings.roomWidth || undefined, roomDepth: +settings.roomDepth || undefined,
     furniture: (settings.furniture || []).map(f => ({ type: f.type, x: Math.round(f.x * 100) / 100, y: Math.round(f.y * 100) / 100, rot: f.rot, ...(f.w != null && { w: f.w }), ...(f.d != null && { d: f.d }), ...(f.h != null && { h: f.h }) })),
     rotation: +settings.rotation, floor: +settings.floor, minute: +settings.minute, date: settings.date, selectedWindow: settings.selectedWindow,
     floorHeight: sanitizeFloorHeight(settings.floorHeight),
     windows: settings.windows.map(w => ({ wall: w.wall, ...(typeof w.name === 'string' && w.name.trim() && { name: w.name.trim().slice(0, 40) }), ...(w.fixed === true && { fixed: true }), width: w.width, height: w.height, sill: w.sill, offset: Math.round(w.offset * 100) / 100, ...(w.awning && { awning: w.awning }) })) };
-  const state = { v: 1, p: { n: place.name, lat: place.lat, lon: place.lon, pnu: place.pnu || undefined }, h: round(home), a: round(anchor), s };
+  const state = { v: 1, p: { n: place.name, lat: place.lat, lon: place.lon, pnu: place.pnu || undefined }, h: round(home), a: round(anchor), s, heights: validHeights(heights) };
   return b64url(new TextEncoder().encode(JSON.stringify(state)));
 }
 
@@ -29,7 +36,7 @@ export function decodeShare(text) {
     .map(w => ({ wall: w.wall, ...(typeof w.name === 'string' && w.name.trim() && { name: w.name.trim().slice(0, 40) }), ...(w.fixed === true && { fixed: true }), width: num(w.width, .3, 6) ?? 1.8, height: num(w.height, .3, 2.8) ?? 1.2, sill: num(w.sill, 0, 2.5) ?? .9, offset: num(w.offset, -10, 10) ?? 0, awning: sanitizeAwning(w.awning) })) : [];
   return {
     place: { name: String(p.n || `${lat},${lon}`).slice(0, 120), lat, lon, pnu: /^\d{19}$/.test(p.pnu) ? p.pnu : undefined },
-    home: point(raw.h), anchor: point(raw.a),
+    home: point(raw.h), anchor: point(raw.a), ...(Array.isArray(raw.heights) && { heights: validHeights(raw.heights) }),
     // 예전 링크에는 방 크기·가구가 없다: 그때는 기본 방(6×5m)·가구 없음으로 연다.
     settings: { floorHeight: s.floorHeight === undefined ? undefined : sanitizeFloorHeight(s.floorHeight), roomWidth: num(s.roomWidth, 2, 12) ?? 6, roomDepth: num(s.roomDepth, 2, 12) ?? 5, furniture: sanitizeFurniture(s.furniture),
       rotation: num(s.rotation, -180, 180), floor: num(s.floor, 1, 60), minute: num(s.minute, 0, 1435),

@@ -41,14 +41,15 @@ let heightEdits = {}; try { heightEdits = JSON.parse(localStorage.getItem('sunli
 let editMode = false, editId = null;
 // 저장 키: 원본 자료 id + 부분 번호(건물 id 가운데의 목록 순번은 검색마다 바뀌므로 뺀다).
 const editKey = b => `${b.sourceId ?? b.id}:${String(b.id).split(":").at(-1)}`;
+const sceneHeightOverrides = () => (importedBuildings ?? []).filter(b => b.userEdited).map(b => [editKey(b), b.height]);
 const editTarget = () => editMode ? editId : homeId; // 고치기 모드에서 아직 안 골랐으면 null
-function applyHeightEdits(list) {
-  return list.map(b => { const h = Number(heightEdits[editKey(b)]); return h >= 1 && h <= 300 ? { ...b, original: b.original ?? { height: b.height, estimated: b.estimated, heightSource: b.heightSource }, height: h, estimated: false, userEdited: true } : b; });
+function applyHeightEdits(list, edits = heightEdits) {
+  return list.map(b => { const h = Number(edits instanceof Map ? edits.get(editKey(b)) : edits[editKey(b)]); return h >= 1 && h <= 300 ? { ...b, original: b.original ?? { height: b.height, estimated: b.estimated, heightSource: b.heightSource }, height: h, estimated: false, userEdited: true } : b; });
 }
-function selectBuildings(result, label, pnu) {
+function selectBuildings(result, label, pnu, importedHeights) {
   const parsed = normalizeBuildings(result.geojson, site, { radius: 400 });
   if (!parsed.buildings.length) throw new Error('이 위치 근처에 표시 가능한 건물이 없습니다. 다른 장소를 선택하세요.');
-  importedBuildings = applyHeightEdits(estimateMissingHeights(parsed.buildings)); editId = null;
+  importedBuildings = applyHeightEdits(estimateMissingHeights(parsed.buildings), importedHeights); editId = null;
   terrain = result.terrain || null; syncVworld();
   const selector = $('homeBuilding'); selector.replaceChildren();
   for (const building of importedBuildings) selector.add(new Option(`${building.name} · ${heightNote(building)}`, building.id));
@@ -62,7 +63,7 @@ function selectBuildings(result, label, pnu) {
   $('dataStatus').textContent = `${pick.provisional ? `⚠ 주소 좌표를 포함하는 건물 윤곽이 데이터에 없습니다. 약 ${Math.round(pick.distance)}m 떨어진 가장 가까운 건물을 임시 선택했을 뿐 주소의 건물이 아닐 수 있습니다. 지도에서 실제 건물을 직접 선택하세요.` : '주소 좌표 또는 지번(필지)에 해당하는 건물을 자동 선택했습니다.'} ${label}: 건물 ${importedBuildings.length}개 표시 · 높이 미상 ${importedBuildings.filter(b => b.height === null).length}개 · 대장 기록 없어 추정 ${importedBuildings.filter(b => ['nearby', 'small'].includes(b.heightSource)).length}개. 목록에서 실제 집 건물을 선택하세요. ${terrain ? `지형 반영(주소 지반고 ${Math.round(terrain.ground)}m, 건물 바닥 높이 차 ${Math.round(Math.min(...importedBuildings.map(b => b.base)))}~+${Math.round(Math.max(...importedBuildings.map(b => b.base)))}m). ` : `⚠ 지형 고도를 받지 못해 평지로 계산합니다${result.terrainError ? ` (${result.terrainError})` : ''}. `}${result.status === 'partial' || result.truncated ? '일부 건물 자료가 누락되었을 수 있습니다.' : ''}`;
   render();
 }
-async function loadPlace(place) {
+async function loadPlace(place, importedHeights) {
   const version = ++requestVersion;
   $('dataStatus').textContent = `${place.name} 주변 건물을 불러오는 중…`;
   try {
@@ -70,7 +71,7 @@ async function loadPlace(place) {
     if (version !== requestVersion) return;
     site.latitude = place.lat; site.longitude = place.lon; currentPlace = place; syncVworld();
     loadWind(place.lat, place.lon);
-    selectBuildings(result, place.name, place.pnu);
+    selectBuildings(result, place.name, place.pnu, importedHeights);
   } catch (error) { if (version === requestVersion) $('dataStatus').textContent = `건물 불러오기 실패: ${error.message}`; }
 }
 $('placeForm').addEventListener('submit', async event => {
@@ -1406,7 +1407,7 @@ function homePoint() {
 }
 $('shareLink').addEventListener('click', async () => {
   if (!currentPlace) { $('shareStatus').textContent = '먼저 장소를 검색하세요. 공유 링크는 검색한 장소를 기준으로 만듭니다.'; return; }
-  const url = `${location.origin}${location.pathname}#s=${encodeShare({ place: currentPlace, home: homePoint(), anchor: roomAnchor, settings })}`;
+  const url = `${location.origin}${location.pathname}#s=${encodeShare({ place: currentPlace, home: homePoint(), anchor: roomAnchor, settings, heights: sceneHeightOverrides() })}`;
   history.replaceState(null, '', url);
   try { await navigator.clipboard.writeText(url); $('shareStatus').textContent = '링크를 복사했습니다. 이 링크를 열면 같은 장소·건물·창문·층수·날짜·시간으로 열립니다.'; }
   catch { $('shareStatus').textContent = '자동 복사가 막혀 있습니다. 브라우저 주소창의 주소를 복사해 공유하세요.'; }
@@ -1423,7 +1424,7 @@ async function restoreShare(code = new URLSearchParams(location.hash.slice(1)).g
   for (const id of ['rotation', 'floor', 'minute', 'date']) if (s[id] !== undefined) { $(id).value = s[id]; settings[id] = $(id).value || settings[id]; }
   $('placeQuery').value = state.place.name; searchResults = [state.place];
   $('placeResults').replaceChildren(new Option(state.place.name, '0')); $('placeResults').disabled = false;
-  await loadPlace(state.place);
+  await loadPlace(state.place, state.heights && new Map(state.heights));
   if (currentPlace !== state.place || !importedBuildings) return;
   const pick = state.home && pickHomeBuilding(importedBuildings, state.home);
   if (pick && !pick.provisional) { homeId = pick.building.id; provisionalId = null; $('homeBuilding').value = homeId; roomAnchor = state.anchor; }
@@ -1507,6 +1508,10 @@ try {
 const savedSelect = $('savedRooms');
 function refreshSaved(index = 0) {
   savedSelect.replaceChildren(...savedRooms.map((item, i) => new Option(item.name, i)));
+  $('compareRoomWith').replaceChildren(...savedRooms.map((item, i) => new Option(item.name, i)));
+  $('compareRoomWith').selectedIndex = savedRooms.length > 1 ? 1 : 0;
+  $('compareRooms').disabled = savedRooms.length < 2;
+  $('savedCompare').replaceChildren();
   if (savedRooms.length) savedSelect.selectedIndex = Math.min(index, savedRooms.length - 1);
   for (const id of ['openRoom', 'renameRoom', 'deleteRoom']) $(id).disabled = !savedRooms.length;
 }
@@ -1521,7 +1526,7 @@ function writeSaved(next, index, message) {
 $('saveRoom').onclick = () => {
   const name = $('savedName').value.trim();
   if (!name || !currentPlace) { $('savedStatus').textContent = '실제 장소를 검색하고 저장 이름을 입력하세요.'; return; }
-  const code = encodeShare({ place: currentPlace, home: homePoint(), anchor: roomAnchor, settings });
+  const code = encodeShare({ place: currentPlace, home: homePoint(), anchor: roomAnchor, settings, heights: sceneHeightOverrides() });
   writeSaved([...savedRooms, { name, code }], savedRooms.length, '현재 설정을 저장했습니다.');
 };
 $('openRoom').onclick = async () => {
@@ -1541,3 +1546,56 @@ $('deleteRoom').onclick = () => {
   if (i >= 0 && confirm(savedRooms[i].name + ' 설정을 삭제할까요?')) writeSaved(savedRooms.filter((_, j) => j !== i), i, '저장한 설정을 삭제했습니다.');
 };
 refreshSaved();
+
+$('savedCompareDate').value = settings.date;
+$('compareRooms').onclick = async () => {
+  const first = savedRooms[savedSelect.selectedIndex], second = savedRooms[Number($('compareRoomWith').value)];
+  const date = $('savedCompareDate').value, out = $('savedCompare'), button = $('compareRooms');
+  if (!first || !second || first === second || !date) { out.textContent = '서로 다른 두 설정과 날짜를 선택하세요.'; return; }
+  button.disabled = true;
+  out.textContent = '같은 날짜의 일조를 계산하는 중…';
+  try {
+    const rows = await Promise.all([first, second].map(async item => {
+      const state = decodeShare(item.code);
+      if (!state || !state.home || !state.settings.windows.length) throw new Error(item.name + '의 건물과 창문을 먼저 지정하세요.');
+      const { lat, lon } = state.place, site = { latitude: lat, longitude: lon };
+      const data = await json('/api/buildings?lat=' + lat + '&lon=' + lon);
+      const list = applyHeightEdits(estimateMissingHeights(normalizeBuildings(data.geojson, site, { radius: 400 }).buildings), new Map(state.heights ?? []));
+      const pick = pickHomeBuilding(list, state.home);
+      if (!pick || pick.provisional) throw new Error(item.name + '의 건물을 다시 선택해야 합니다.');
+      const s = state.settings;
+      const room = { center: state.anchor ?? buildingCenter(pick.building), width: s.roomWidth, depth: s.roomDepth, rotation: s.rotation ?? 0 };
+      const context = { room, floor: s.floor ?? 1, floorHeight: s.floorHeight ?? 2.8, terrain: data.terrain ?? null,
+        buildings: list.filter(b => b.id !== pick.building.id) };
+      const day = unionDays(s.windows.map(win => windowDay({ date, site, step: 5, ...context, win })));
+      return el('li', item.name + ' · 방 전체 직사광 ' + hm(day.total) + (day.unknownMinutes ? ' · 미확인 ' + hm(day.unknownMinutes) : ''));
+    }));
+    const list = el('ul'); list.append(...rows);
+    out.replaceChildren(el('p', date + ' · 5분 간격 · 같은 날짜의 방 전체 일조'), list);
+  } catch (error) { out.textContent = error.message; }
+  finally { button.disabled = savedRooms.length < 2; }
+};
+$('roomFullscreen').onclick = async () => {
+  if (document.fullscreenElement) await document.exitFullscreen();
+  else await $('room3d').closest('.room3d-wrap').requestFullscreen().catch(() => {
+    $('roomText').textContent = '이 브라우저에서 전체 화면을 열 수 없습니다.';
+  });
+};
+$('showRoomWind').onchange = event => {
+  $('room3dWind').style.visibility = event.target.checked ? '' : 'hidden';
+};
+
+let photoUrl;
+$('windowPhoto').onchange = event => {
+  const file = event.target.files[0], preview = $('windowPhotoPreview'), status = $('windowPhotoStatus');
+  if (!file) return;
+  if (!file.type.startsWith('image/') || file.size > 15 * 1024 * 1024) {
+    status.textContent = '15MB 이하 이미지 파일을 선택하세요.';
+    return;
+  }
+  if (photoUrl) URL.revokeObjectURL(photoUrl);
+  photoUrl = URL.createObjectURL(file);
+  preview.onerror = () => { preview.hidden = true; status.textContent = '선택한 사진을 표시할 수 없습니다.'; };
+  preview.onload = () => { preview.hidden = false; status.textContent = '사진은 이 화면에서만 사용됩니다.'; };
+  preview.src = photoUrl;
+};
