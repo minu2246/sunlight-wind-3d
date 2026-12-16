@@ -84,3 +84,38 @@ details.howto.guide>summary:hover{background:#ffe9c4}
 .window-tools .window-size label input{width:72px}
 .furniture-size{border-left:0;padding-left:0}
 .furniture-size::before{content:"선택한 가구 크기";align-self:center;font-size:12px;font-weight:700;color:var(--muted)}
+
+/* 04 창문별 일조 카드 · 03 미니맵 오버레이 · 차양 입력 */
+.result{display:block}
+.result .section-heading{margin-bottom:6px}
+.status{font-size:13px;padding:5px 13px;border-radius:999px;background:#e8ecea;color:#52666c}.status.yes{background:#fff1d4;color:#9a5a12}
+.win-tabs{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 10px}
+.win-tabs button{font-size:12.5px;padding:6px 12px;border-radius:999px}.win-tabs button.active{background:var(--sun-deep);border-color:var(--sun-deep);color:#fff}
+.win-card{padding:16px 18px;border:1px solid var(--line);border-radius:16px;background:linear-gradient(180deg,#fffaf0,#fff)}
+.win-title{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px}.win-title h3{margin:0;font-size:19px}
+.win-total{margin:10px 0 4px;display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 12px}.win-total span{font-size:12.5px;color:var(--muted);width:100%}.win-total strong{font-size:34px;line-height:1.1;color:var(--sun-deep)}
+.win-bar{position:relative;height:38px;margin:14px 0 22px;border-radius:12px;background:#e6e9e8}
+.win-bar .seg{position:absolute;top:0;height:100%;border-radius:10px;overflow:hidden;white-space:nowrap}
+.win-bar .seg.lit{background:#f2b94b;border:0;color:#6b4710;font-size:12px;font-weight:700;cursor:pointer;padding:0 4px}.win-bar .seg.lit:hover{background:#f7c561}
+.win-bar .seg.unk{background:repeating-linear-gradient(45deg,#d9d3c4 0 5px,#ece7da 5px 10px)}
+.win-bar .tick{position:absolute;top:44px;transform:translateX(-50%);font-style:normal;font-size:11px;color:var(--muted)}
+.win-bar .now{position:absolute;top:-6px;bottom:-6px;width:3px;margin-left:-1.5px;background:#173d46;border-radius:2px;pointer-events:none}
+.chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.chip{font-size:12.5px;padding:5px 11px;border-radius:999px;background:var(--sun-soft);border-color:#f1cf95;color:#7a4a10}
+.win-ratio{margin:14px 0 4px}.win-ratio>div:first-child{display:flex;justify-content:space-between;font-size:12.5px;color:var(--muted)}.win-ratio b{color:var(--ink)}
+.ratio-bar{height:10px;border-radius:6px;background:#e6e9e8;margin-top:5px;overflow:hidden}.ratio-bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--sun),var(--sun-deep));transition:width .2s}
+.win-reason{font-weight:600;margin:10px 0 4px}
+.win-blockers h4{margin:12px 0 6px;font-size:13px}.win-blockers ul{list-style:none;margin:0;padding:0;display:grid;gap:7px}
+.win-blockers li{font-size:12.5px;color:var(--muted);display:flex;flex-wrap:wrap;gap:2px 6px;align-items:center}
+.win-blockers .blk{font-size:13px;font-weight:700;padding:4px 11px;border-radius:999px}.win-blockers .blk.on{background:#e03a22;border-color:#e03a22;color:#fff}
+.win-blockers .fixh{font-size:11.5px;padding:3px 9px;border-radius:999px;background:var(--wind-soft);color:var(--wind-deep)}
+.room-sum{margin-top:14px}.room-sum .chips strong{margin-right:4px}
+.awning-tools{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:end}
+.awning-tools label{font-size:12px;display:flex;flex-direction:column;gap:2px}.awning-tools label.check{flex-direction:row;align-items:center;gap:6px;font-weight:700;color:var(--wind-deep);align-self:center}
+.awning-tools input[type=number]{width:72px;margin-top:4px;padding:8px 9px;border:1px solid #d7e1df;border-radius:10px;font:inherit;background:#fff}.awning-tools input:disabled{opacity:.5}
+.room-overlay{position:absolute;top:10px;right:10px;z-index:3;width:170px;border-radius:14px;background:#ffffffee;border:1px solid var(--line);box-shadow:0 6px 20px #1d364026;overflow:hidden}
+.room-overlay>summary{cursor:pointer;font-size:12px;font-weight:700;padding:6px 10px;color:var(--wind-deep);list-style:none}.room-overlay>summary::-webkit-details-marker{display:none}
+.room-overlay #miniMap{display:block;width:100%;height:150px;border-top:1px solid var(--line);cursor:default}
+.room-overlay .north{position:absolute;top:30px;right:8px;font-size:11px;font-weight:800;color:#173d46}
+.mini-card{display:grid;gap:2px;padding:8px 10px;font-size:11.5px;color:var(--muted);border-top:1px solid var(--line)}.mini-card strong{color:var(--ink);font-size:12.5px}
+@media(max-width:700px){.room-overlay{width:150px}.win-total strong{font-size:28px}}

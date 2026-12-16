@@ -37,5 +37,19 @@ test('잘못되거나 범위를 벗어난 링크 값은 버린다', () => {
   assert.equal(s.place.pnu, undefined);
   assert.equal(s.settings.floor, undefined);
   assert.equal(s.settings.date, undefined);
-  assert.deepEqual(s.settings.windows, [{ wall: 'north', width: 1.8, height: 1.2, sill: .9, offset: 0 }]);
+  assert.deepEqual(s.settings.windows, [{ wall: 'north', width: 1.8, height: 1.2, sill: .9, offset: 0, awning: null }]);
+  assert.equal(s.settings.floorHeight, undefined); // 예전 링크는 층고 없음 → 앱이 기본 2.8m로 연다
+});
+
+test('공유 링크에 층고와 창문 차양을 담고 범위를 맞춘다', () => {
+  const settings = { floorHeight: 3.2, rotation: 0, floor: 3, minute: 720, date: '2026-12-22', selectedWindow: 0,
+    windows: [{ wall: 'south', width: 1.8, height: 1.2, sill: .9, offset: 0, awning: { width: 2.4, depth: .9, gap: .2, thick: .15 } }, { wall: 'east', width: 1, height: 1, sill: 1, offset: 0 }] };
+  const s = decodeShare(encodeShare({ place: { name: 'x', lat: 36, lon: 127 }, home: null, anchor: null, settings }));
+  assert.equal(s.settings.floorHeight, 3.2);
+  assert.deepEqual(s.settings.windows[0].awning, { width: 2.4, depth: .9, gap: .2, thick: .15 });
+  assert.equal(s.settings.windows[1].awning, null);
+  const enc = o => Buffer.from(JSON.stringify(o)).toString('base64url');
+  const bad = decodeShare(enc({ v: 1, p: { lat: 36, lon: 127 }, s: { floorHeight: 99, windows: [{ wall: 'south', awning: { width: 99, depth: -1 } }] } }));
+  assert.equal(bad.settings.floorHeight, 4.5);
+  assert.deepEqual(bad.settings.windows[0].awning, { width: 12, depth: .1, gap: .2, thick: .15 });
 });
