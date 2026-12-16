@@ -10,16 +10,32 @@ export const rotate = (point, degrees) => ({
 export const add = (a, b) => ({ x: a.x + b.x, y: a.y + b.y });
 export const scale = (a, amount) => ({ x: a.x * amount, y: a.y * amount });
 
+// 창문을 놓는 벽: 'north'|'east'|'south'|'west'(방 직사각형) 또는 'p3'(자유 윤곽 3번 변, room.poly[3]→[4]).
+export const isEdgeWall = wall => /^p\d+$/.test(wall);
+export const edgeIndex = wall => Number(String(wall).slice(1));
+// 벽의 방 기준 좌표계: mid(가운데 점), along(offset이 늘어나는 단위 방향), angle(바깥을 향한 방위, 방 회전 전), len(길이).
+export function wallFrame(room, wall) {
+  const W = room.width, D = room.depth;
+  if (isEdgeWall(wall) && room.poly && edgeIndex(wall) < room.poly.length) {
+    const poly = room.poly, i = edgeIndex(wall), p = poly[i], q = poly[(i + 1) % poly.length];
+    const dx = q.x - p.x, dy = q.y - p.y, len = Math.hypot(dx, dy) || 1, ux = dx / len, uy = dy / len;
+    const area = poly.reduce((t, a, k) => { const b = poly[(k + 1) % poly.length]; return t + a.x * b.y - b.x * a.y; }, 0);
+    const out = area > 0 ? { x: uy, y: -ux } : { x: -uy, y: ux }; // 반시계 다각형이면 진행 방향의 오른쪽이 바깥
+    return { mid: { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 }, along: { x: ux, y: uy }, angle: (Math.atan2(out.x, out.y) * 180 / Math.PI + 360) % 360, len };
+  }
+  if (wall === 'north') return { mid: { x: 0, y: D / 2 }, along: { x: 1, y: 0 }, angle: 0, len: W };
+  if (wall === 'east') return { mid: { x: W / 2, y: 0 }, along: { x: 0, y: 1 }, angle: 90, len: D };
+  if (wall === 'west') return { mid: { x: -W / 2, y: 0 }, along: { x: 0, y: 1 }, angle: 270, len: D };
+  return { mid: { x: 0, y: -D / 2 }, along: { x: 1, y: 0 }, angle: 180, len: W };
+}
+
 export function windowPosition(room, wall, offset = 0) {
-  const halfX = room.width / 2, halfY = room.depth / 2;
-  const local = wall === 'north' ? { x: offset, y: halfY }
-    : wall === 'south' ? { x: offset, y: -halfY }
-    : wall === 'east' ? { x: halfX, y: offset } : { x: -halfX, y: offset };
-  return add(room.center, rotate(local, room.rotation));
+  const f = wallFrame(room, wall);
+  return add(room.center, rotate({ x: f.mid.x + f.along.x * offset, y: f.mid.y + f.along.y * offset }, room.rotation));
 }
 
 export function windowBearing(room, wall) {
-  return (WALLS[wall] + room.rotation + 360) % 360;
+  return (wallFrame(room, wall).angle + room.rotation + 360) % 360;
 }
 
 function cross(a, b) { return a.x * b.y - a.y * b.x; }
@@ -91,9 +107,12 @@ export function floorPatch(a, b, sill, top, sunAzimuth, altitude) {
 
 // 창문 조각(a–b, 창턱 sill~윗변 top)으로 든 햇빛이 창 벽에서 바닥을 따라 얼마나 깊이 들어오는지(m). 창 윗변으로 든 빛이 가장 멀리 간다.
 // 방 크기(width × depth, 가운데가 원점)를 넘으면 맞은편 벽에 닿은 것이므로 capped = true, reach = 그 벽까지 거리.
-export function lightReach(wall, a, b, sill, top, sunAzimuth, altitude, width, depth) {
-  const inward = { south: p => p.y + depth / 2, north: p => depth / 2 - p.y, east: p => width / 2 - p.x, west: p => p.x + width / 2 }[wall];
-  const limit = wall === 'north' || wall === 'south' ? depth : width;
+// frame(wallFrame 결과)를 주면 윤곽 변처럼 비스듬한 벽도 계산한다(맞은편 한계는 방 대각선).
+export function lightReach(wall, a, b, sill, top, sunAzimuth, altitude, width, depth, frame = null) {
+  const out = frame ? direction(frame.angle) : null;
+  const inward = frame ? p => -((p.x - frame.mid.x) * out.x + (p.y - frame.mid.y) * out.y)
+    : { south: p => p.y + depth / 2, north: p => depth / 2 - p.y, east: p => width / 2 - p.x, west: p => p.x + width / 2 }[wall];
+  const limit = frame ? Math.hypot(width, depth) : wall === 'north' || wall === 'south' ? depth : width;
   const far = Math.max(...floorPatch(a, b, sill, top, sunAzimuth, altitude).map(inward));
   return far >= limit ? { reach: limit, capped: true } : { reach: far, capped: false };
 }
@@ -162,6 +181,13 @@ export function rayHitsBox(p, dir, box) {
 // 점에서 해 쪽으로 거슬러 가며 창 조각을 지나야 하고, 그 사이에 가구가 없어야 한다.
 export function sunReaches(p, toSun, openings, boxes = []) {
   const through = openings.some(o => {
+    if (o.n) { // 비스듬한 창(윤곽 변): 창 평면과 만나는 점이 a–b 사이이고 높이가 맞는지
+      const dn = toSun.x * o.n.x + toSun.y * o.n.y; if (dn <= 1e-9) return false;
+      const t = ((o.a.x - p.x) * o.n.x + (o.a.y - p.y) * o.n.y) / dn; if (t <= 0) return false;
+      const q = { x: p.x + toSun.x * t, y: p.y + toSun.y * t }, z = p.z + toSun.z * t, L = Math.hypot(o.b.x - o.a.x, o.b.y - o.a.y) || 1;
+      const s = ((q.x - o.a.x) * (o.b.x - o.a.x) + (q.y - o.a.y) * (o.b.y - o.a.y)) / L;
+      return z >= o.sill && z <= o.top && s >= 0 && s <= L;
+    }
     const axis = o.wall === 'north' || o.wall === 'south' ? 'y' : 'x', other = axis === 'y' ? 'x' : 'y';
     if (Math.abs(toSun[axis]) < 1e-12) return false;
     const t = (o.a[axis] - p[axis]) / toSun[axis];

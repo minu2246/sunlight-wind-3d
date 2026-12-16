@@ -124,3 +124,27 @@ test('가구 윗면에 직사광이 닿는지: 창을 지나고 다른 가구에
   assert.equal(sunReaches({ x: 0, y: 2, z: .1 }, toSun, openings), false); // 너무 멀어 창 윗변 위로 지나감
   assert.equal(convexHull([{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }, { x: .5, y: .5 }]).length, 4);
 });
+
+import { wallFrame, windowPosition, isEdgeWall, sunReaches, lightReach } from '../src/geometry.mjs';
+test('윤곽 변(p3)은 변 가운데·바깥 방향·길이를 돌려주고 사각형 벽은 그대로다', () => {
+  const room = { width: 6, depth: 5, center: { x: 0, y: 0 }, rotation: 0 };
+  assert.deepEqual(windowPosition(room, 'north', 1), { x: 1, y: 2.5 });
+  assert.equal(wallFrame(room, 'east').angle, 90);
+  const poly = [{ x: -3, y: -2.5 }, { x: 3, y: -2.5 }, { x: 3, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 2.5 }, { x: -3, y: 2.5 }];
+  const r = { ...room, poly };
+  assert.ok(isEdgeWall('p2') && !isEdgeWall('south'));
+  assert.equal(wallFrame(r, 'p0').angle, 180); // 아래 변: 바깥은 남쪽
+  assert.equal(wallFrame(r, 'p2').angle, 0);   // (3,0)→(0,0): 바깥(빈 모서리 쪽)은 북쪽
+  assert.equal(wallFrame(r, 'p3').angle, 90);  // (0,0)→(0,2.5): 바깥은 동쪽
+  assert.equal(wallFrame(r, 'p2').len, 3);
+  assert.equal(windowBearing({ ...r, rotation: 15 }, 'p3'), 105);
+});
+test('비스듬한 창(n)을 지나는 햇빛과 lightReach(frame)', () => {
+  const a = { x: 0, y: 0 }, b = { x: 0, y: 2 }, n = { x: 1, y: 0 }; // x=0 면의 창, 바깥은 +x
+  const o = { a, b, sill: .5, top: 1.5, n };
+  assert.equal(sunReaches({ x: -1, y: 1, z: 0 }, { x: .8, y: 0, z: .6 }, [o]), true);  // 창 높이(0.75)를 지남
+  assert.equal(sunReaches({ x: -1, y: 5, z: 0 }, { x: .8, y: 0, z: .6 }, [o]), false); // 창 옆
+  assert.equal(sunReaches({ x: -1, y: 1, z: 0 }, { x: -.8, y: 0, z: .6 }, [o]), false); // 해가 창 뒤쪽
+  const frame = { mid: { x: 0, y: 1 }, angle: 90, len: 2 }, r = lightReach('p3', { x: 0, y: 0 }, { x: 0, y: 2 }, 0, 1, 90, 45, 6, 5, frame);
+  assert.ok(r.reach > .9 && r.reach < 1.1 && r.capped === false); // 해가 동쪽(90°)·고도 45°: 윗변 1m 높이 → 방 안으로 1m
+});

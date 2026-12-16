@@ -78,3 +78,11 @@ test('빌딩풍: 높은 건물 바람 가로 모서리와 바람이 지나는 �
   // 동풍(90°)이면 틈이 바람을 가로막는 방향이라 틈새 경고 없음
   assert.ok(!windHotspots([...low, box('A', 100, 0, 20, 40, 25), box('B', 132, 0, 20, 40, 25)], 90).some(s => s.type === 'gap'));
 });
+
+test('맞통풍: 윤곽 변처럼 비스듬한 창도 방향이 150° 이상 벌어지면 마주 본 창', () => {
+  const south = { sectors: Array.from({ length: 16 }, (_, k) => ({ freq: k === 8 ? 1 : 0, speed: 3 })) }; // 남풍만
+  const res = ang => ({ sectors: south.sectors.map((s, k) => ({ cos: Math.cos((k * 22.5 - ang) * Math.PI / 180), factor: 1 })) });
+  const wins = [{ wall: 'p0', angle: 190 }, { wall: 'p2', angle: 10 }];
+  assert.equal(roomVentilation([res(190), res(10)], wins, south).kind, 'opposite');
+  assert.equal(roomVentilation([res(190), res(330)], [{ wall: 'p0', angle: 190 }, { wall: 'p1', angle: 330 }], south).kind, 'adjacent');
+});

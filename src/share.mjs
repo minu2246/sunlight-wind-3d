@@ -33,7 +33,7 @@ export function decodeShare(text) {
   const p = raw?.p, lat = num(p?.lat, -90, 90), lon = num(p?.lon, -180, 180);
   if (raw?.v !== 1 || lat === undefined || lon === undefined) return null;
   const s = raw.s || {}, walls = ['south', 'east', 'west', 'north'];
-  const windows = Array.isArray(s.windows) ? s.windows.slice(0, 12).filter(w => walls.includes(w?.wall))
+  const windows = Array.isArray(s.windows) ? s.windows.slice(0, 12).filter(w => walls.includes(w?.wall) || /^p\d{1,2}$/.test(w?.wall))
     .map(w => ({ wall: w.wall, ...(typeof w.name === 'string' && w.name.trim() && { name: w.name.trim().slice(0, 40) }), ...(w.fixed === true && { fixed: true }), ...(w.openingType === 'casement' && { openingType: 'casement' }), ...(typeof w.reveal === 'number' && w.reveal > 0 && { reveal: num(w.reveal, 0, 1) }), ...(num(w.openRatio, 0, 1) < 1 && { openRatio: num(w.openRatio, 0, 1) }), width: num(w.width, .3, 6) ?? 1.8, height: num(w.height, .3, 2.8) ?? 1.2, sill: num(w.sill, 0, 2.5) ?? .9, offset: num(w.offset, -10, 10) ?? 0, awning: sanitizeAwning(w.awning) })) : [];
   return {
     place: { name: String(p.n || `${lat},${lon}`).slice(0, 120), lat, lon, pnu: /^\d{19}$/.test(p.pnu) ? p.pnu : undefined },

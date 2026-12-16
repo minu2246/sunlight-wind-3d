@@ -5,7 +5,7 @@ import { floorExposure, setupSunWorkspace } from './sun-workspace.mjs';
 let analysisState;
 const roomHistory = { undo: [], redo: [], before: null };
 let analysisMode = "both";
-import { WALLS, add, scale, direction, rotate, windowPosition, windowBearing, rectangle, firstBuildingHit, rad, floorPatch, projectAlong, exitPoint, lightReach, skyFactor, sunReaches, convexHull, rayHitsBox } from './geometry.mjs';
+import { WALLS, wallFrame, isEdgeWall, edgeIndex, add, scale, direction, rotate, windowPosition, windowBearing, rectangle, firstBuildingHit, rad, floorPatch, projectAlong, exitPoint, lightReach, skyFactor, sunReaches, convexHull, rayHitsBox } from './geometry.mjs';
 import { FURNITURE, FURNITURE_LIMITS, sizeOf, MAX_FURNITURE, freeSpot, furnitureBox, furnitureParts, partPoint, partCorners, insideFurniture, keepInside, sanitizeFurniture } from './furniture.mjs';
 import { solarPosition, solsticeVerdict } from './solar.mjs';
 import { openingSun, litRuns, windowDay, unionDays, flagRuns, sanitizeAwning, sanitizeFloorHeight, daySamples as dayToSamples, SUN_RULE } from './windowsun.mjs';
@@ -18,6 +18,8 @@ import { flowSetup, streamlines, passBy, seeded, lengths, pointAt } from './wind
 
 const $ = id => document.getElementById(id);
 const room = { center: { x: 0, y: 0 }, width: 6, depth: 5, rotation: 0 };
+// 자유 윤곽이면 윤곽 꼭짓점(방 기준 좌표). 창문이 윤곽 변('p3' 등)에 놓일 때 geometry의 wallFrame이 이것을 쓴다.
+Object.defineProperty(room, 'poly', { enumerable: true, get() { try { return settings.roomShape === 'free' ? currentPoly() : null; } catch { return null; } } });
 const site = { latitude: 37.5665, longitude: 126.978 };
 let importedBuildings = null, terrain = null; // terrain: 지형 고도(주소 지반고, 방위별 단면). 없으면 평지로 계산
 let homeId = null;
@@ -100,17 +102,32 @@ const defaults = { roomWidth: 6, roomDepth: 5, wall: 'south', rotation: 0, floor
 let settings;
 try { settings = { ...defaults, ...JSON.parse(localStorage.getItem('sunlight-demo') || '{}') }; } catch { settings = { ...defaults }; }
 // 방의 창문 목록. 왼쪽 설정의 벽·창문 크기 입력은 선택한 창문을 편집한다.
-const wallLength = wall => wall === 'north' || wall === 'south' ? room.width : room.depth;
+const wallLength = wall => wallFrame(room, wall).len;
+const validWall = wall => isEdgeWall(wall) ? (settings.roomShape === 'free' && edgeIndex(wall) < currentPoly().length ? wall : 'south') : (wall in WALLS ? wall : 'south');
+const outDir = wall => direction(wallFrame(room, wall).angle);
+// 윤곽 변이 있는 윤곽이면 창문 선택칸에 변 목록을 넣는다(모양이 바뀔 때만 다시 만든다).
+let wallOptKey = '';
+function syncWallOptions() {
+  const free = settings.roomShape === 'free', poly = free ? currentPoly() : [];
+  const key = free ? poly.map(p => p.x + ',' + p.y).join(';') : '';
+  if (key === wallOptKey && $('wall').options.length >= 4) return;
+  wallOptKey = key;
+  const names = ['북', '북동', '동', '남동', '남', '남서', '서', '북서'];
+  const edges = poly.map((_, i) => { const b = (wallFrame(room, 'p' + i).angle + room.rotation + 360) % 360; return `<option value="p${i}">윤곽 변 ${i + 1} · ${names[Math.round(b / 45) % 8]}향</option>`; }).join('');
+  $('wall').innerHTML = '<option value="south">남쪽 벽</option><option value="east">동쪽 벽</option><option value="west">서쪽 벽</option><option value="north">북쪽 벽</option>' + edges;
+  $('wall').value = validWall(settings.wall);
+}
 function fitWindow(w) {
+  w = { ...w, wall: validWall(w.wall) };
   const n = (v, min, max, fallback) => { v = Number(v); return Number.isFinite(v) ? Math.max(min, Math.min(max, v)) : fallback; };
   const fh = sanitizeFloorHeight(settings.ceilingHeight ?? settings.floorHeight);
-  const width = n(w.width, .3, wallLength(w.wall), 1.8), sill = n(w.sill, 0, Math.min(2.5, fh - .3), .9), slack = (wallLength(w.wall) - width) / 2;
+  const width = Math.floor(n(w.width, .3, wallLength(w.wall), 1.8) * 100 + 1e-6) / 100, sill = n(w.sill, 0, Math.min(2.5, fh - .3), .9), slack = (wallLength(w.wall) - width) / 2;
   return { wall: w.wall, name: typeof w.name === 'string' ? w.name.trim().slice(0, 40) : '', fixed: w.fixed === true, reveal: n(w.reveal, 0, 1, 0), openRatio: n(w.openRatio, 0, 1, 1), openingType: w.openingType === "casement" ? "casement" : "sliding", width, sill, height: Math.round(Math.min(n(w.height, .3, fh, 1.2), fh - sill) * 100) / 100, offset: n(w.offset, -slack, slack, 0), awning: sanitizeAwning(w.awning) };
 }
 const current = () => settings.windows[settings.selectedWindow] ?? settings.windows[0];
 function storeSelected() { Object.assign(current(), fitWindow({ ...current(), wall: settings.wall, width: settings.winWidth, height: settings.winHeight, sill: settings.winSill })); }
 function selectWindow(i) {
-  settings.selectedWindow = i;
+  settings.selectedWindow = i; syncWallOptions();
   const w = current();
   Object.assign(settings, { wall: w.wall, winWidth: w.width, winHeight: w.height, winSill: w.sill });
   for (const id of ['wall', 'winWidth', 'winHeight', 'winSill']) $(id).value = settings[id];
@@ -456,15 +473,15 @@ let roomTransform = null, dragWindow = null;
 const roomLocal = (w, along) => windowPosition({ ...room, center: { x: 0, y: 0 }, rotation: 0 }, w.wall, w.offset + along);
 // 창문을 폭 방향으로 나눈 조각 중 지금 해가 드는 조각들(방 기준 좌표의 양 끝 a, b).
 // 하늘 산란광 격자: 바닥을 25cm 칸으로 나눠 칸마다 창문들이 차지하는 하늘의 몫(skyFactor 합)을 구한다. 해 위치와 무관하므로 창·방이 바뀔 때만 다시 계산.
-const SKY_CELL = .25, INWARD = { south: { x: 0, y: 1 }, north: { x: 0, y: -1 }, east: { x: -1, y: 0 }, west: { x: 1, y: 0 } };
+const SKY_CELL = .25, inwardOf = wall => { const o = outDir(wall); return { x: -o.x, y: -o.y }; };
 let skyKey = '', skyGrid = null;
 function skyLight(windows) {
-  const key = JSON.stringify([room.width, room.depth, windows]);
+  const key = JSON.stringify([room.width, room.depth, room.poly, windows]);
   if (key === skyKey) return skyGrid;
   const nx = Math.round(room.width / SKY_CELL), ny = Math.round(room.depth / SKY_CELL), cw = room.width / nx, ch = room.depth / ny, cells = [];
   for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
     const p = { x: -room.width / 2 + (i + .5) * cw, y: -room.depth / 2 + (j + .5) * ch };
-    const value = windows.reduce((s, win) => s + skyFactor(p, roomLocal(win, -win.width / 2), roomLocal(win, win.width / 2), win.sill, win.sill + win.height, INWARD[win.wall]), 0);
+    const value = windows.reduce((s, win) => s + skyFactor(p, roomLocal(win, -win.width / 2), roomLocal(win, win.width / 2), win.sill, win.sill + win.height, inwardOf(win.wall)), 0);
     cells.push({ x0: p.x - cw / 2, y0: p.y - ch / 2, x1: p.x + cw / 2, y1: p.y + ch / 2, value });
   }
   skyKey = key; skyGrid = cells; return cells;
@@ -475,7 +492,7 @@ const skyFill = (level, dl) => level < .3 ? `rgba(70,58,44,${((.3 - level) / .3 
 // 가구와 햇빛. toSun: 방 좌표의 해 쪽 단위 벡터. openings: 지금 햇빛이 지나는 창 조각.
 let selectedFurniture = -1, dragFurniture = null;
 const toSunOf = sun => { const az = rad(sun.azimuth - room.rotation), el = rad(sun.altitude); return { x: Math.sin(az) * Math.cos(el), y: Math.cos(az) * Math.cos(el), z: Math.sin(el) }; };
-const openingsOf = strips => strips.map(st => ({ wall: st.win.wall, a: st.a, b: st.b, sill: st.win.sill, top: st.win.sill + st.win.height }));
+const openingsOf = strips => strips.map(st => ({ wall: st.win.wall, a: st.a, b: st.b, sill: st.win.sill, top: st.win.sill + st.win.height, n: isEdgeWall(st.win.wall) ? outDir(st.win.wall) : undefined }));
 // 가구 윗면(main 부품) 3×3 점 중 햇빛이 닿는 몫(0~1). 다른 가구의 부품이 가리면 빠진다. parts: 가구별 부품 목록.
 function furnitureLit(parts, i, toSun, openings) {
   if (!openings.length) return 0;
@@ -525,9 +542,9 @@ let ROOM_HEIGHT = 2.8; // 층고. render()가 설정에서 맞춘다
 const roomCam = { inside: true, yaw: 200, pitch: 40, dist: 12, pos: null, look: 0, lookPitch: 5 };
 let lastRoom = null, room3dCamera = null;
 function aimInside() {
-  const w = fitWindow(current()), c = roomLocal(w, 0), n = direction(WALLS[w.wall]);
-  const back = Math.min(2.5, (w.wall === 'north' || w.wall === 'south' ? room.depth : room.width) - .4);
-  roomCam.pos = { x: c.x - n.x * back, y: c.y - n.y * back }; roomCam.look = WALLS[w.wall]; roomCam.lookPitch = 5;
+  const w = fitWindow(current()), c = roomLocal(w, 0), n = outDir(w.wall);
+  const back = Math.min(2.5, (isEdgeWall(w.wall) ? Math.min(room.width, room.depth) : w.wall === 'north' || w.wall === 'south' ? room.depth : room.width) - .4);
+  roomCam.pos = { x: c.x - n.x * back, y: c.y - n.y * back }; roomCam.look = wallFrame(room, w.wall).angle; roomCam.lookPitch = 5;
 }
 function drawRoom3d() {
   if (!lastRoom) return;
@@ -656,14 +673,15 @@ function drawRoom3d() {
       ctx.restore();
     }
   }
+  const open3d = polyOpen(), outline3 = currentPoly(), flat = z => open3d ? outline3.map(p => ({ x: p.x, y: p.y, z })) : [{ x: -W, y: -D, z }, { x: W, y: -D, z }, { x: W, y: D, z }, { x: -W, y: D, z }];
   const surfaces = [
-    { axis: 'z', value: 0, fill: '#cdb393', pts: [{ x: -W, y: -D, z: 0 }, { x: W, y: -D, z: 0 }, { x: W, y: D, z: 0 }, { x: -W, y: D, z: 0 }] },
-    ...(inside ? [{ axis: 'z', value: H, fill: '#f7f3ec', pts: [{ x: -W, y: -D, z: H }, { x: W, y: -D, z: H }, { x: W, y: D, z: H }, { x: -W, y: D, z: H }] }] : []),
+    { axis: 'z', value: 0, fill: '#cdb393', pts: flat(0) },
+    ...(inside ? [{ axis: 'z', value: H, fill: '#f7f3ec', pts: flat(H) }] : []),
     { wall: 'north', axis: 'y', value: D, half: D, n: { x: 0, y: 1 }, pts: [{ x: -W, y: D, z: 0 }, { x: W, y: D, z: 0 }, { x: W, y: D, z: H }, { x: -W, y: D, z: H }] },
     { wall: 'south', axis: 'y', value: -D, half: D, n: { x: 0, y: -1 }, pts: [{ x: -W, y: -D, z: 0 }, { x: W, y: -D, z: 0 }, { x: W, y: -D, z: H }, { x: -W, y: -D, z: H }] },
     { wall: 'east', axis: 'x', value: W, half: W, n: { x: 1, y: 0 }, pts: [{ x: W, y: -D, z: 0 }, { x: W, y: D, z: 0 }, { x: W, y: D, z: H }, { x: W, y: -D, z: H }] },
     { wall: 'west', axis: 'x', value: -W, half: W, n: { x: -1, y: 0 }, pts: [{ x: -W, y: -D, z: 0 }, { x: -W, y: D, z: 0 }, { x: -W, y: D, z: H }, { x: -W, y: -D, z: H }] }
-  ];
+  ].filter(s => !(open3d && s.wall && !windows.some(w => w.wall === s.wall))); // 윤곽 변에 창이 있으면 창 없는 사각형 벽은 그리지 않는다(윤곽 변 벽이 대신한다)
   const near = s => !inside && s.wall && s.n.x * eye.x + s.n.y * eye.y > s.half;
   room3dCamera = { eye, f, r, u, focal, width, height, walls: surfaces.filter(s => s.wall && !near(s)) };
   // 벽은 창문 자리를 구멍(evenodd)으로 비워 창밖이 보이게 한다.
@@ -671,6 +689,7 @@ function drawRoom3d() {
   for (const s of surfaces.filter(s => !near(s))) {
     holed(s); ctx.fillStyle = mixHex('#8a7a66', s.fill ?? '#efe9de', .55 + .45 * dl); ctx.fill('evenodd');
     if (s.axis === 'z' && s.value === 0 && dl > 0) { // 바닥의 하늘 산란광: 칸을 16단계 밝기로 묶어 한 번씩 칠한다
+      ctx.save(); if (open3d) { path(s.pts); ctx.clip(); }
       const buckets = Array.from({ length: 16 }, () => []);
       for (const c of skyLight(windows)) buckets[Math.min(15, Math.floor(skyLevel(c.value) * 16))].push(c);
       buckets.forEach((cells, k) => {
@@ -678,6 +697,7 @@ function drawRoom3d() {
         for (const c of cells) path([{ x: c.x0, y: c.y0, z: 0 }, { x: c.x1, y: c.y0, z: 0 }, { x: c.x1, y: c.y1, z: 0 }, { x: c.x0, y: c.y1, z: 0 }], false);
         ctx.fillStyle = skyFill((k + .5) / 16, dl); ctx.fill();
       });
+      ctx.restore();
     }
     path(s.pts); ctx.strokeStyle = '#c8bca8'; ctx.lineWidth = 1; ctx.stroke();
     ctx.save(); holed(s); ctx.clip('evenodd');
@@ -698,9 +718,16 @@ function drawRoom3d() {
     const far = exitPoint(mid, light, W, D), [p0] = screen([mid]), [p1] = screen([far]);
     const glow = p0 && p1 ? ctx.createLinearGradient(p0.x, p0.y, p1.x, p1.y) : null;
     // 눈이 빛기둥 안에 있으면(눈에서 해 쪽으로 거슬러 가면 이 창 조각을 지나면) 옆면이 화면을 덮으므로 옅게 그린다.
-    const axis = run.win.wall === 'north' || run.win.wall === 'south' ? 'y' : 'x', other = axis === 'y' ? 'x' : 'y', t = light[axis] ? (eye[axis] - run.a[axis]) / light[axis] : -1;
-    const back = { [axis]: run.a[axis], [other]: eye[other] - light[other] * t, z: eye.z - light.z * t };
-    const inBeam = t > 0 && back.z >= run.win.sill && back.z <= run.win.sill + run.win.height && back[other] >= Math.min(run.a[other], run.b[other]) && back[other] <= Math.max(run.a[other], run.b[other]);
+    let inBeam;
+    if (isEdgeWall(run.win.wall)) { // 비스듬한 창: 창 평면과 만나는 점이 조각 안인지
+      const nn = outDir(run.win.wall), dn = light.x * nn.x + light.y * nn.y, t = dn ? ((eye.x - run.a.x) * nn.x + (eye.y - run.a.y) * nn.y) / dn : -1;
+      const bx = eye.x - light.x * t, by = eye.y - light.y * t, bz = eye.z - light.z * t, L = Math.hypot(run.b.x - run.a.x, run.b.y - run.a.y) || 1, sAlong = ((bx - run.a.x) * (run.b.x - run.a.x) + (by - run.a.y) * (run.b.y - run.a.y)) / L;
+      inBeam = t > 0 && bz >= run.win.sill && bz <= run.win.sill + run.win.height && sAlong >= 0 && sAlong <= L;
+    } else {
+      const axis = run.win.wall === 'north' || run.win.wall === 'south' ? 'y' : 'x', other = axis === 'y' ? 'x' : 'y', t = light[axis] ? (eye[axis] - run.a[axis]) / light[axis] : -1;
+      const back = { [axis]: run.a[axis], [other]: eye[other] - light[other] * t, z: eye.z - light.z * t };
+      inBeam = t > 0 && back.z >= run.win.sill && back.z <= run.win.sill + run.win.height && back[other] >= Math.min(run.a[other], run.b[other]) && back[other] <= Math.max(run.a[other], run.b[other]);
+    }
     const k = inBeam ? .3 : 1;
     if (glow) { glow.addColorStop(0, `rgba(255,226,150,${(.34 * k).toFixed(3)})`); glow.addColorStop(1, `rgba(255,214,120,${(.08 * k).toFixed(3)})`); }
     corners.forEach((p, i) => {
@@ -780,7 +807,7 @@ function drawRoom3d() {
   });
   // 창 유형을 3D에 그린다: 고정창=한 장 유리, 미닫이=겹친 두 짝(움직이는 짝이 열림 비율만큼 밀림), 여닫이=경첩 두 짝(열림 비율만큼 방 안으로 열림).
   const drawSashes3d = win => {
-    const inn = scale(direction(WALLS[win.wall]), -1), half = win.width / 2, z0 = win.sill + .04, z1 = win.sill + win.height - .04;
+    const inn = scale(outDir(win.wall), -1), half = win.width / 2, z0 = win.sill + .04, z1 = win.sill + win.height - .04;
     const P = (u, d, z) => { const q = roomLocal(win, u); return { x: q.x + inn.x * d, y: q.y + inn.y * d, z }; };
     const sash = (u0, u1, d0, d1) => [P(u0, d0, z0), P(u1, d1, z0), P(u1, d1, z1), P(u0, d0, z1)];
     const draw = (pts, lw = 2.2) => { if (path(pts) === false) return; ctx.fillStyle = 'rgba(190,225,240,.2)'; ctx.fill(); ctx.strokeStyle = '#2b5a6b'; ctx.lineWidth = lw; ctx.stroke(); };
@@ -797,14 +824,14 @@ function drawRoom3d() {
     draw(sash(-.02, half - .03, 0, 0)); draw(sash(-half + .03 + slide, .03 + slide, .045, .045)); handle(.03 + slide - .04, .045);
   };
   windows.forEach((win, i) => {
-    const s = surfaces.find(s => s.wall === win.wall); if (near(s)) return;
+    const s = surfaces.find(s => s.wall === win.wall); if (s && near(s)) return;
     const [a, b] = winEnds(win); path(quad(win, a, b)); ctx.strokeStyle = i === settings.selectedWindow ? '#e4783d' : '#173d46'; ctx.lineWidth = 3; ctx.stroke();
     drawSashes3d(win);
   });
   // 주풍이 창으로 들어오고(바람 받는 창) 나가는(반대쪽 창) 방향. 창 정면과 80° 넘게 비껴가면 그리지 않는다.
   if (inside) windows.forEach(win => {
     if (!win.awning) return;
-    const a = roomLocal(win, -win.awning.width / 2), b = roomLocal(win, win.awning.width / 2), n = direction(WALLS[win.wall]);
+    const a = roomLocal(win, -win.awning.width / 2), b = roomLocal(win, win.awning.width / 2), n = outDir(win.wall);
     const z = win.sill + win.height + win.awning.gap;
     const pts = [a, b, add(b, scale(n, win.awning.depth)), add(a, scale(n, win.awning.depth))].map(p => ({ ...p, z }));
     if (path(pts) === false) return;
@@ -822,7 +849,7 @@ function drawRoom3d() {
     };
     ctx.strokeStyle = 'rgba(47,127,168,.9)'; ctx.fillStyle = 'rgba(47,127,168,.9)'; ctx.lineWidth = 3;
     for (const win of windows) {
-      const n = direction(WALLS[win.wall]), cos = n.x * from.x + n.y * from.y;
+      const n = outDir(win.wall), cos = n.x * from.x + n.y * from.y;
       if (Math.abs(cos) < .17) continue;
       const c = roomLocal(win, 0), z = win.sill + win.height / 2, at = k => ({ x: c.x + from.x * k, y: c.y + from.y * k, z });
       for (const dz of [-.25, .25]) { const shift = p => ({ ...p, z: p.z + dz * win.height }); cos > 0 ? arrow(shift(at(2.4)), shift(at(-1.6))) : arrow(shift(at(1.6)), shift(at(-2.4))); }
@@ -857,14 +884,14 @@ function setupFlow(windows, list, floor) {
   flowKey = key; flow = null; flowNote = '';
   if (!wind.top) return startFlow();
   const k = wind.top.k, from = direction(k * 22.5 - room.rotation), name = `${wind.label} 주풍 ${SECTOR_NAMES[k]}풍(${Math.round(wind.top.freq * 100)}%)`;
-  const wins = windows.map(w => ({ ...w, center: roomLocal(w, 0) }));
+  const wins = windows.map(w => ({ ...w, center: roomLocal(w, 0), angle: wallFrame(room, w.wall).angle }));
   const results = windows.map(w => windowWind({ room, win: w, floor, floorHeight: sanitizeFloorHeight(settings.floorHeight), season: wind.season, buildings: list }));
   const outside = results.map(r => windAtHeight(wind.top.speed, r.height));
   const speeds = results.map((r, i) => r.sectors[k].cos > 0 ? outside[i] * r.sectors[k].factor : 0);
   const setup = flowSetup(wins, from, speeds), half = { W: room.width / 2, D: room.depth / 2, H: ROOM_HEIGHT };
   const fast = Math.max(0, ...speeds);
   // 바람을 등진 창(바람이 창 정면에서 80° 넘게 뒤쪽에서 옴)은 창밖 흐름도 그리지 않는다. 그리면 집에서 바람을 내보내는 것처럼 보인다.
-  const leeward = w => { const n = direction(WALLS[w.wall]); return n.x * from.x + n.y * from.y < -.17; };
+  const leeward = w => { const n = outDir(w.wall); return n.x * from.x + n.y * from.y < -.17; };
   flowNote = !setup.inlets.length ? `${name}\n${wins.every(leeward) ? '창들이 모두 바람을 등지고 있어 바람이 직접 들어오지 않습니다' : '창들이 바람을 등지거나 비껴 있어 직접 들어오지 않습니다 · 옆으로 스치는 흐름만 표시'}`
     : `${name}\n창 높이 ${fast.toFixed(1)}m/s → 방 안 약 ${(fast * .4).toFixed(1)}m/s · ${setup.outlets.length ? '맞은편 창으로 빠지는 맞통풍' : '반대쪽 창이 없어 같은 창으로 드나드는 한쪽 환기'}`;
   if (REDUCE_MOTION) return startFlow();
@@ -943,6 +970,13 @@ function pick3d(event) {
     if (Math.abs(along) > (s.axis === 'y' ? room.width : room.depth) / 2 || p.z < 0 || p.z > ROOM_HEIGHT) continue;
     best = { t, wall: s.wall, offset: along, z: p.z };
   }
+  if (settings.roomShape === 'free') currentPoly().forEach((_, i) => { // 윤곽 변 벽: 안쪽 면만(눈이 벽 안쪽에서 바깥을 보는 방향), 사각형 벽과 겹치면 사각형 벽이 이긴다
+    const f = wallFrame(room, 'p' + i), n = direction(f.angle), dn = d.x * n.x + d.y * n.y; if (dn <= 1e-9) return;
+    const t = ((f.mid.x - c.eye.x) * n.x + (f.mid.y - c.eye.y) * n.y) / dn; if (!(t > 0) || (best && best.t <= t + 1e-6)) return;
+    const p = { x: c.eye.x + d.x * t, y: c.eye.y + d.y * t, z: c.eye.z + d.z * t }, along = (p.x - f.mid.x) * f.along.x + (p.y - f.mid.y) * f.along.y;
+    if (Math.abs(along) > f.len / 2 || p.z < 0 || p.z > ROOM_HEIGHT) return;
+    best = { t, wall: 'p' + i, offset: along, z: p.z };
+  });
   return best;
 }
 function ray3d(event) {
@@ -1038,6 +1072,8 @@ function drawRoom(list, sun, floor) {
   const xy = p => ({ x: width / 2 + p.x * unit, y: height / 2 - p.y * unit });
   const tl = xy({ x: -room.width / 2, y: room.depth / 2 }), w = room.width * unit, h = room.depth * unit;
   ctx.fillStyle = '#f5f5ee'; ctx.fillRect(0, 0, width, height);
+  const openOut = polyOpen();
+  ctx.save(); if (openOut) { ctx.beginPath(); currentPoly().forEach((p, j) => { const q = xy(p); j ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); }); ctx.closePath(); ctx.clip(); } // 윤곽 변에 창이 있으면 윤곽 안만 바닥
   ctx.fillStyle = '#e8e1d4'; ctx.fillRect(tl.x, tl.y, w, h);
   const windows = settings.windows.map(fitWindow), strips = analysisMode === "wind" ? [] : litStrips(windows, list, sun, floor);
   const litWindows = new Set(strips.map(s => s.index)).size, dlRoom = daylight(sun);
@@ -1060,6 +1096,7 @@ function drawRoom(list, sun, floor) {
     }
     ctx.fillStyle = 'rgba(244,184,72,.6)'; ctx.fill(); ctx.restore();
   }
+  ctx.restore();
   // 가구: 윗면에 해가 들면 노랗게(닿는 몫만큼 진하게). 선택한 가구는 주황 테두리.
   // 낮은 가구(러그 등)부터 칠해 위에 놓인 가구가 보이게.
   const poly = pts => { ctx.beginPath(); pts.forEach((p, j) => { const q = xy(p); j ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); }); ctx.closePath(); };
@@ -1121,7 +1158,7 @@ function drawRoom(list, sun, floor) {
   ctx.fillStyle = '#b95f25'; ctx.fillText('N', c.x + n.x * 20, c.y - n.y * 20 + 4);
   const sel = windows[settings.selectedWindow];
   // 빛이 창 벽에서 바닥을 따라 가장 깊이 닿는 곳. 맞은편 벽에 닿는 창이 하나라도 있으면 그렇게 알린다.
-  const reaches = sun.altitude > 0 ? strips.map(({ win, a, b }) => lightReach(win.wall, a, b, win.sill, win.sill + win.height, sun.azimuth - room.rotation, sun.altitude, room.width, room.depth)) : [];
+  const reaches = sun.altitude > 0 ? strips.map(({ win, a, b }) => lightReach(win.wall, a, b, win.sill, win.sill + win.height, sun.azimuth - room.rotation, sun.altitude, room.width, room.depth, isEdgeWall(win.wall) ? wallFrame(room, win.wall) : null)) : [];
   const reachText = !reaches.length ? '' : reaches.some(r => r.capped) ? ' · 햇빛이 방을 가로질러 맞은편 벽까지 닿음'
     : ` · 햇빛이 창에서 바닥으로 최대 ${Math.max(...reaches.map(r => r.reach)).toFixed(1)}m 안쪽까지 들어옴`;
   $('roomText').textContent = `${roomFitText(importedBuildings?.find(building => building.id === homeId)).text} · 창문 ${windows.length}개 · 선택: ${labelBearing(windowBearing(room, sel.wall))} 벽 폭 ${sel.width}m · 지금 햇빛이 드는 창문 ${sun.altitude > 0 ? litWindows : 0}개${reachText}`;
@@ -1131,7 +1168,12 @@ function roomHit(event) {
   const { unit, width, height } = roomTransform, p = { x: (event.offsetX - width / 2) / unit, y: -(event.offsetY - height / 2) / unit };
   const d = { north: Math.abs(p.y - room.depth / 2), south: Math.abs(p.y + room.depth / 2), east: Math.abs(p.x - room.width / 2), west: Math.abs(p.x + room.width / 2) };
   const wall = Object.keys(d).reduce((a, b) => d[a] <= d[b] ? a : b);
-  return { wall, distance: d[wall], offset: wall === 'north' || wall === 'south' ? p.x : p.y };
+  let hit = { wall, distance: d[wall], offset: wall === 'north' || wall === 'south' ? p.x : p.y };
+  if (settings.roomShape === 'free') currentPoly().forEach((_, i) => { // 윤곽 변: 사각형 벽보다 가까우면 그 변에 놓는다(사각형 벽과 겹친 변은 사각형 벽이 이긴다)
+    const f = wallFrame(room, 'p' + i), rx = p.x - f.mid.x, ry = p.y - f.mid.y, off = rx * f.along.x + ry * f.along.y, dist = Math.abs(-rx * f.along.y + ry * f.along.x);
+    if (Math.abs(off) <= f.len / 2 + .3 && dist < hit.distance - 1e-6) hit = { wall: 'p' + i, distance: dist, offset: off };
+  });
+  return hit;
 }
 const roomCanvas = $('room');
 roomCanvas.addEventListener('contextmenu', event => event.preventDefault());
@@ -1152,7 +1194,7 @@ let dragWall = null, selectedWall = -1, dragPoly = null;
 function drawWindowSymbols(ctx, xy, windows) {
   windows.forEach(win => {
     const a = roomLocal(win, -win.width / 2), b = roomLocal(win, win.width / 2), L = Math.hypot(b.x - a.x, b.y - a.y) || 1;
-    const u = { x: (b.x - a.x) / L, y: (b.y - a.y) / L }, out = direction(WALLS[win.wall]), inn = { x: -out.x, y: -out.y };
+    const u = { x: (b.x - a.x) / L, y: (b.y - a.y) / L }, out = outDir(win.wall), inn = { x: -out.x, y: -out.y };
     const at = (p, du, dn) => ({ x: p.x + u.x * du + inn.x * dn, y: p.y + u.y * du + inn.y * dn });
     const line = (p, q) => { const s = xy(p), t = xy(q); ctx.beginPath(); ctx.moveTo(s.x, s.y); ctx.lineTo(t.x, t.y); ctx.stroke(); };
     ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
@@ -1238,7 +1280,11 @@ roomCanvas.addEventListener('pointerdown', event => {
   const ph = polyHandleAt(roomPoint(event));
   if (ph) {
     const poly = currentPoly().map(q => ({ ...q }));
-    if (ph.kind === 'm') { const q = poly[ph.index], n = poly[(ph.index + 1) % poly.length]; poly.splice(ph.index + 1, 0, { x: (q.x + n.x) / 2, y: (q.y + n.y) / 2 }); ph.index += 1; }
+    if (ph.kind === 'm') {
+      const oldPoly = poly.map(q => ({ ...q })), i = ph.index, q = poly[i], n = poly[(i + 1) % poly.length], m = { x: (q.x + n.x) / 2, y: (q.y + n.y) / 2 };
+      poly.splice(i + 1, 0, m); ph.index += 1;
+      remapEdgeWindows(oldPoly, poly, (e, pos) => e < i ? e : e > i ? e + 1 : ((pos.x - m.x) * (n.x - q.x) + (pos.y - m.y) * (n.y - q.y) < 0 ? i : i + 1));
+    }
     settings.poly = poly; dragPoly = { index: ph.index }; roomCanvas.setPointerCapture(event.pointerId); render(); return;
   }
   // 가구가 벽에 붙어 있어도 가구를 먼저 잡는다(안 그러면 벽 가까이 누를 때 창문이 생긴다).
@@ -1271,7 +1317,9 @@ roomCanvas.addEventListener('pointermove', event => {
 roomCanvas.addEventListener('pointerup', () => { dragWindow = null; dragFurniture = null; dragWall = null; dragPoly = null; });
 roomCanvas.addEventListener('dblclick', event => { // 꼭짓점을 두 번 누르면 지운다(3개까지)
   const ph = polyHandleAt(roomPoint(event)); if (!ph || ph.kind !== 'v' || currentPoly().length <= 3) return;
-  settings.poly = currentPoly().filter((_, i) => i !== ph.index); render();
+  const oldPoly = currentPoly().map(q => ({ ...q })), k = ph.index, count = oldPoly.length, next = oldPoly.filter((_, i) => i !== k);
+  remapEdgeWindows(oldPoly, next, e => e === k ? (k - 1 + count - 1) % (count - 1) : e > k ? e - 1 : e);
+  settings.poly = next; render();
 });
 // 방 크기 바꾸기: 창문은 벽 안으로 다시 맞추고, 가구는 방 안으로 끌어온다. 외벽 클릭으로 놓은 방(창 벽 = 남쪽 벽)은 창 벽이 외벽에 붙어 있도록 중심을 옮긴다.
 for (const id of ['roomWidth', 'roomDepth']) $(id).addEventListener('change', () => {
@@ -1369,7 +1417,7 @@ function drawWind(windows, list, floor) {
   ctx.fillStyle = '#385058'; ctx.font = '700 10px system-ui'; ctx.fillText(`무풍`, cx, cy - 5); ctx.fillText(`${Math.round(season.calm * 100)}%`, cx, cy + 6);
   const pct = f => `${Math.round(f * 100)}%`;
   const results = windows.map(w => windowWind({ room, win: w, floor, floorHeight: sanitizeFloorHeight(settings.floorHeight), season, buildings: list }));
-  const vent = roomVentilation(results, windows, season);
+  const vent = roomVentilation(results, windows.map(w => ({ ...w, angle: wallFrame(room, w.wall).angle })), season);
   const ventText = vent.kind === 'opposite' ? `맞통풍 가능: 마주 보는 창으로 바람이 지나는 시간 ${pct(vent.opposite)}${vent.adjacent ? ` (이웃한 벽 창 ${pct(vent.adjacent)} 추가)` : ''}`
     : vent.kind === 'adjacent' ? `맞통풍 보통: 이웃한 벽 창으로 바람이 지나는 시간 ${pct(vent.share)}`
     : vent.kind === 'single' ? '창이 한 벽에만 있어 한쪽 환기(약함). 다른 벽에 창을 추가하면 맞통풍을 볼 수 있습니다'
@@ -1622,7 +1670,7 @@ function updateAnalysis(next) {
   if (document.activeElement !== $('openPct')) $('openPct').value = Math.round((selected.openRatio ?? 1) * 100);
   if ($('roomShape')) $('roomShape').value = settings.roomShape ?? 'rectangle';
   if ($('partition')) $('partition').value = settings.partition ?? 'none';
-  syncWallUI(); syncNotchUI(); syncRoomsInfo();
+  syncWallOptions(); syncWallUI(); syncNotchUI(); syncRoomsInfo();
   if ($('windowReveal') && document.activeElement !== $('windowReveal')) $('windowReveal').value = selected.reveal ?? 0;
   if ($('openingType')) $('openingType').value = selected.fixed ? 'fixed' : selected.openingType ?? 'sliding';
   $('openPct').disabled = selected.fixed === true; // 고정창은 열리지 않는다
@@ -1658,7 +1706,7 @@ function ventArrows(inlet, outlet, via = []) {
     const pts = [[b.x0, b.y0], [b.x1, b.y0], [b.x1, b.y1], [b.x0, b.y1]].map(([u, v]) => at({ x: (b.cx || 0) + u * c + v * sn, y: (b.cy || 0) - u * sn + v * c }).join(',')).join(' ');
     el('polygon', { points: pts, fill: '#9d9a8e' });
   }
-  const dir = w => { const d = direction(WALLS[w.wall]); return [d.x, -d.y]; }; // 화살표가 가는 쪽(방 밖)
+  const dir = w => { const d = outDir(w.wall); return [d.x, -d.y]; }; // 화살표가 가는 쪽(방 밖)
   const spot = (w, k) => { const [x, y] = at(w.pos), [dx, dy] = dir(w); return [x + dx * k, y + dy * k]; };
   const line = (p, q, extra = {}) => el('line', { x1: p[0], y1: p[1], x2: q[0], y2: q[1], stroke: '#13a39b', 'stroke-width': 3.5, 'stroke-linecap': 'round', ...extra });
   const inEnd = spot(inlet, -9);
@@ -1888,12 +1936,17 @@ roomView.before(photoLayout);
 photoLayout.append(roomView, $('photoCompare'));
 $('photoCompare').addEventListener('toggle', () => { photoLayout.classList.toggle('paired', $('photoCompare').open); render(); });
 
-function structureParts() {
+// 윤곽 변에 창문이 있으면 윤곽 밖을 바깥 공기로 본다(덩어리 대신 비움). raw = true면 방 나누기용으로 예전처럼 막힌 덩어리를 포함한다.
+function polyOpen() { return settings.roomShape === 'free' && settings.windows.some(w => isEdgeWall(validWall(w.wall))); }
+function structureParts(raw = false) {
   const w = room.width / 2, d = room.depth / 2, h = ROOM_HEIGHT;
   const box = (x0,x1,y0,y1,z0,top,color='#9d9a8e') => ({x0,x1,y0,y1,z0,h:top,cx:0,cy:0,rot:0,color});
   const parts = [];
   if (settings.roomShape === 'l') parts.push(...notchBoxes(currentNotches(), room.width, room.depth, h));
-  if (settings.roomShape === 'free') parts.push(...polyBoxes(currentPoly(), room.width, room.depth, h));
+  if (settings.roomShape === 'free') {
+    const open = !raw && polyOpen(), gaps = open ? settings.windows.map(fitWindow).filter(w => isEdgeWall(w.wall)).map(w => ({ edge: edgeIndex(w.wall), u0: w.offset - w.width / 2, u1: w.offset + w.width / 2, z0: w.sill, z1: w.sill + w.height })) : [];
+    parts.push(...polyBoxes(currentPoly(), room.width, room.depth, h, { open, gaps }));
+  }
   parts.push(...wallBoxes(settings.walls, h));
   if (settings.partition === 'open' || settings.partition === 'closed') {
     parts.push(box(-w,-.4,-.06,.06,0,h), box(.4,w,-.06,.06,0,h), box(-.4,.4,-.06,.06,2.05,h));
@@ -1917,6 +1970,15 @@ for (const tab of document.querySelectorAll('.inspector [role=tab]')) {
     if (!step) return; event.preventDefault(); const next = keys[(i + step + keys.length) % keys.length]; showTab(next); $('tab' + TAB_IDS[next]).focus();
   });
 }
+// 꼭짓점을 늘리거나 지울 때 윤곽 변 번호가 바뀌므로, 변에 놓인 창문을 같은 자리(절대 위치)에 맞춰 새 변으로 옮긴다.
+function remapEdgeWindows(oldPoly, newPoly, mapEdge) {
+  const base = { width: room.width, depth: room.depth, center: { x: 0, y: 0 }, rotation: 0 }, oldRoom = { ...base, poly: oldPoly }, newRoom = { ...base, poly: newPoly };
+  for (const w of settings.windows) {
+    if (!isEdgeWall(w.wall) || edgeIndex(w.wall) >= oldPoly.length) continue;
+    const pos = windowPosition(oldRoom, w.wall, w.offset), ne = mapEdge(edgeIndex(w.wall), pos), f = wallFrame(newRoom, 'p' + ne);
+    w.wall = 'p' + ne; w.offset = (pos.x - f.mid.x) * f.along.x + (pos.y - f.mid.y) * f.along.y;
+  }  wallOptKey = '\0'; selectWindow(settings.selectedWindow ?? 0); // 선택한 창의 폼 값(벽·위치)도 새 변에 맞춘다
+}
 function currentPoly() { return settings.poly?.length >= 3 ? settings.poly : defaultPoly(room.width, room.depth); }
 function currentNotches() { return settings.notches ?? (settings.notch ? [settings.notch] : [{}]); }
 function notchRows() { return [...document.querySelectorAll('.notch-row')]; }
@@ -1933,7 +1995,7 @@ function syncNotchUI() {
     }
   }
   const boxes = free ? polyBlocks(currentPoly(), room.width, room.depth, 0) : notchBoxes(list, room.width, room.depth, 0), stuck = settings.windows.map(fitWindow)
-    .filter(w => [-w.width / 2, 0, w.width / 2].filter(t => touchesBox([roomLocal(w, t)], boxes)).length >= 2).length; // 끝점 하나만 모서리 끝에 닿은 창은 제외
+      .filter(w => !isEdgeWall(w.wall) && [-w.width / 2, 0, w.width / 2].filter(t => touchesBox([roomLocal(w, t)], boxes)).length >= 2).length; // 끝점 하나만 모서리 끝에 닿은 창은 제외
   $('notchWarn').textContent = stuck ? '막힌 곳에 걸린 창문 ' + stuck + '개: 그 창으로는 햇빛이 들지 않아요. 창문을 옮기거나 막힌 부분을 줄이세요.' : '';
 }
 for (const row of notchRows()) row.addEventListener('input', () => {
@@ -1941,7 +2003,7 @@ for (const row of notchRows()) row.addEventListener('input', () => {
   settings.notches = sanitizeNotches(settings.notches, room.width, room.depth); settings.notch = undefined; render();
 });
 // 지금 구조(벽 조각·막힌 모서리·칸막이)로 나뉜 방과 문 연결.
-function currentRooms() { return buildRooms({ W: room.width, D: room.depth, boxes: structureParts(), doors: doorsOf(settings.walls, settings.partition) }); }
+function currentRooms() { return buildRooms({ W: room.width, D: room.depth, boxes: structureParts(true), doors: doorsOf(settings.walls, settings.partition) }); }
 function syncRoomsInfo() {
   const r = currentRooms();
   $('roomsInfo').textContent = r.count > 1 ? '방 ' + r.count + '개 · 열린 문으로 이어진 곳 ' + r.edges.length + '군데' + (r.edges.length ? '' : ' (환기 경로는 같은 방 안의 창끼리만)') : '';
@@ -1972,7 +2034,7 @@ for (const [id, key] of [['wallX', 'x'], ['wallY', 'y'], ['wallLen', 'len'], ['w
   settings.walls[i] = sanitizeWall({ ...w, [key]: $(id).value }, wallHalf()); render();
 });
 $('deleteWall').onclick = () => { settings.walls = settings.walls.filter((_, j) => j !== $('wallPick').selectedIndex); selectedWall = -1; render(); };
-$('roomShape').onchange = event => { settings.roomShape = event.target.value; if (settings.roomShape === 'free' && !settings.poly) settings.poly = defaultPoly(room.width, room.depth); render(); };
+$('roomShape').onchange = event => { settings.roomShape = event.target.value; if (settings.roomShape === 'free' && !settings.poly) settings.poly = defaultPoly(room.width, room.depth); settings.windows = settings.windows.map(fitWindow); wallOptKey = '\0'; selectWindow(Math.min(settings.selectedWindow, settings.windows.length - 1)); render(); };
 $('partition').onchange = event => { settings.partition = event.target.value; render(); };
 try { $('firstRun').hidden = localStorage.getItem('sunlight-intro-seen') === '1'; } catch { $('firstRun').hidden = false; }
 $('dismissIntro').onclick = () => {

@@ -5,7 +5,7 @@ import { direction, WALLS } from './geometry.mjs';
 
 // windows: [{wall, width, height, sill, center:{x,y}}], from: 바람이 불어오는 쪽 단위벡터(방 기준), speeds: 창마다 창 높이 바람(m/s).
 export function flowSetup(windows, from, speeds) {
-  const cos = windows.map(w => { const n = direction(WALLS[w.wall]); return n.x * from.x + n.y * from.y; });
+  const cos = windows.map(w => { const n = direction(w.angle ?? WALLS[w.wall]); return n.x * from.x + n.y * from.y; });
   return {
     inlets: windows.map((w, i) => ({ i, cos: cos[i], speed: speeds[i] || 0 })).filter(x => x.cos > .17 && x.speed > 0),
     outlets: windows.map((w, i) => i).filter(i => cos[i] < -.17)
@@ -13,7 +13,7 @@ export function flowSetup(windows, from, speeds) {
 }
 
 const onWindow = (win, u, v) => {
-  const t = direction(WALLS[win.wall] + 90);
+  const t = direction((win.angle ?? WALLS[win.wall]) + 90);
   return { x: win.center.x + t.x * (u - .5) * win.width, y: win.center.y + t.y * (u - .5) * win.width, z: win.sill + v * win.height };
 };
 const bezier = (a, c, b, n) => Array.from({ length: n + 1 }, (_, j) => {
@@ -74,7 +74,7 @@ export function streamlines(windows, setup, from, half, count = i => 6) {
       const first = inside[0], last = inside.at(-1);
       const before = [{ x: first.x + from.x * 3, y: first.y + from.y * 3, z: first.z }, first];
       const exitWall = setup.outlets.length ? windows.find(w => Math.abs(sideOf(w, last)) < 1e-6) : windows[inlet.i];
-      const out = direction(WALLS[(exitWall ?? windows[inlet.i]).wall]);
+      const ow = exitWall ?? windows[inlet.i], out = direction(ow.angle ?? WALLS[ow.wall]);
       const drift = setup.outlets.length ? { x: -from.x, y: -from.y } : { x: out.x * .6 - from.x * .4, y: out.y * .6 - from.y * .4 };
       const after = [last, { x: last.x + (out.x + drift.x) * 1.25, y: last.y + (out.y + drift.y) * 1.25, z: last.z + (setup.outlets.length ? 0 : .3) }];
       lines.push({ inlet, before, inside, after });
@@ -82,11 +82,11 @@ export function streamlines(windows, setup, from, half, count = i => 6) {
   });
   return lines;
 }
-const sideOf = (w, p) => { const n = direction(WALLS[w.wall]); return (p.x - w.center.x) * n.x + (p.y - w.center.y) * n.y; };
+const sideOf = (w, p) => { const n = direction(w.angle ?? WALLS[w.wall]); return (p.x - w.center.x) * n.x + (p.y - w.center.y) * n.y; };
 
 // 바람이 들어오지 않는 창 밖을 지나가는 바람(창 구멍으로만 보인다). 창 바깥 0.8~3m, 바람 방향으로 ±6m.
 export function passBy(win, from, rows = 5) {
-  const n = direction(WALLS[win.wall]), travel = { x: -from.x, y: -from.y };
+  const n = direction(win.angle ?? WALLS[win.wall]), travel = { x: -from.x, y: -from.y };
   return Array.from({ length: rows }, (_, j) => {
     const depth = .8 + j * 2.2 / Math.max(1, rows - 1), z = win.sill + win.height * (.15 + .7 * ((j * 3) % rows) / Math.max(1, rows - 1));
     const c = { x: win.center.x + n.x * depth, y: win.center.y + n.y * depth }, away = travel.x * n.x + travel.y * n.y;

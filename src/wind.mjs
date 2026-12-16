@@ -72,15 +72,16 @@ export function windowWind({ room, win, floor = 1, floorHeight = 2.8, season, bu
 export const windGrade = score => score >= .55 ? '바람 잘 받음' : score >= .25 ? '보통' : '약함';
 
 // 방 전체: 방위마다 바람을 받는 창(창 정면에서 80° 안, 가림 계수 .5 이상)과 반대쪽 창(100° 밖)이 함께 있으면 맞통풍.
-const OPPOSITE = { north: 'south', south: 'north', east: 'west', west: 'east' };
+// 창의 바깥 방향(windows[i].angle, 없으면 사각형 벽 이름의 방위). 마주 보는 창 = 방향이 150° 이상 벌어진 창(사각형 벽은 정확히 180°).
+const ANGLES = { north: 0, east: 90, south: 180, west: 270 }, angleOf = w => w.angle ?? ANGLES[w.wall];
 export function roomVentilation(results, windows, season) {
-  if (new Set(windows.map(w => w.wall)).size < 2) return { kind: windows.length ? 'single' : 'none', share: 0 };
+  if (new Set(windows.map(w => Math.round(angleOf(w)))).size < 2) return { kind: windows.length ? 'single' : 'none', share: 0 };
   let opposite = 0, adjacent = 0;
   season.sectors.forEach((s, k) => {
-    const inflow = results.flatMap((r, i) => r.sectors[k].cos > .17 && r.sectors[k].factor >= .5 ? [windows[i].wall] : []);
-    const outflow = results.flatMap((r, i) => r.sectors[k].cos < -.17 ? [windows[i].wall] : []);
+    const inflow = results.flatMap((r, i) => r.sectors[k].cos > .17 && r.sectors[k].factor >= .5 ? [windows[i]] : []);
+    const outflow = results.flatMap((r, i) => r.sectors[k].cos < -.17 ? [windows[i]] : []);
     if (!inflow.length || !outflow.length) return;
-    if (inflow.some(a => outflow.includes(OPPOSITE[a]))) opposite += s.freq; else adjacent += s.freq;
+    if (inflow.some(a => outflow.some(b => angleBetween(angleOf(a), angleOf(b)) >= 150))) opposite += s.freq; else adjacent += s.freq;
   });
   return { kind: opposite ? 'opposite' : adjacent ? 'adjacent' : 'none', share: opposite + adjacent, opposite, adjacent };
 }

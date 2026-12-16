@@ -82,8 +82,21 @@ export function polyBlocks(poly, W, D, height, cell = .25) {
   }
   return out;
 }
-export const polyEdges = (poly, height, thick = .1) => poly.map((p, i) => {
+// 윤곽 변마다 벽 상자 하나. gaps = [{ edge, u0, u1, z0, z1 }](변 가운데 기준 길이 방향 u0~u1, 높이 z0~z1)가 있으면 그 자리를 창 구멍으로 비운다.
+export const polyEdges = (poly, height, thick = .1, gaps = []) => poly.flatMap((p, i) => {
   const q = poly[(i + 1) % poly.length], dx = q.x - p.x, dy = q.y - p.y, len = Math.hypot(dx, dy);
-  return { x0: -len / 2, x1: len / 2, y0: -thick / 2, y1: thick / 2, z0: 0, h: height, cx: (p.x + q.x) / 2, cy: (p.y + q.y) / 2, rot: Math.atan2(-dy, dx) * 180 / Math.PI, color: WALL_COLOR };
+  const part = (x0, x1, z0, h) => ({ x0, x1, y0: -thick / 2, y1: thick / 2, z0, h, cx: (p.x + q.x) / 2, cy: (p.y + q.y) / 2, rot: Math.atan2(-dy, dx) * 180 / Math.PI, color: WALL_COLOR });
+  const mine = gaps.filter(g => g.edge === i).map(g => ({ ...g, u0: Math.max(-len / 2, g.u0), u1: Math.min(len / 2, g.u1) })).filter(g => g.u1 > g.u0).sort((a, b) => a.u0 - b.u0);
+  if (!mine.length) return [part(-len / 2, len / 2, 0, height)];
+  const out = []; let at = -len / 2;
+  for (const g of mine) {
+    if (g.u0 > at + 1e-6) out.push(part(at, g.u0, 0, height));
+    if (g.z0 > 1e-6) out.push(part(g.u0, g.u1, 0, g.z0));
+    if (g.z1 < height - 1e-6) out.push(part(g.u0, g.u1, g.z1, height));
+    at = Math.max(at, g.u1);
+  }
+  if (at < len / 2 - 1e-6) out.push(part(at, len / 2, 0, height));
+  return out;
 });
-export const polyBoxes = (poly, W, D, height) => [...polyBlocks(poly, W, D, height), ...polyEdges(poly, height)];
+// open: 윤곽 밖을 막힌 덩어리가 아니라 바깥 공기로 본다(윤곽 변에 창문이 있을 때). 창 앞으로 햇빛이 지나려면 비어 있어야 한다.
+export const polyBoxes = (poly, W, D, height, { open = false, gaps = [] } = {}) => [...(open ? [] : polyBlocks(poly, W, D, height)), ...polyEdges(poly, height, .1, gaps)];
