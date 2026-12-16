@@ -113,10 +113,12 @@
 <label>각도 (°)<input id="wallRot" type="number" min="-180" max="180" step="5" disabled /></label>
 <label>문<select id="wallDoor" disabled><option value="none">없음</option><option value="open">열림</option><option value="closed">닫힘</option></select></label>
 <label>문 위치 (m)<input id="wallDoorPos" type="number" step="0.1" disabled /></label>
+<label>열리는 쪽<select id="wallDoorFlip" disabled><option value="0">벽의 앞쪽</option><option value="1">벽의 뒤쪽</option></select></label>
 
 </div>
 </div>
 <p id="roomsInfo" class="hint" role="status"></p>
+<div id="roomNames" class="room-names"></div>
 <p id="doorLight" class="hint" role="status" hidden></p>
 </details>
 </div>

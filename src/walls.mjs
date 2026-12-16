@@ -15,9 +15,13 @@ export function sanitizeWall(w, half = { x: 6, y: 6 }) {
     out.doorW = r2(Math.min(DOOR_WIDTH, out.len - .1)); // 문 폭은 평균 문 크기로 고정
     const room = (out.len - out.doorW) / 2;
     out.doorPos = r2(num(w.doorPos, -room, room, 0));
+    if (w.doorFlip === true || w.doorFlip === 1 || w.doorFlip === '1') out.doorFlip = true; // 문이 벽의 반대쪽(−쪽)으로 열린다
   }
   return out;
 }
+// 방 이름·용도: 방 안의 한 점(x, y)에 붙인다(방 번호는 벽을 옮기면 바뀌므로 점으로 찾는다).
+export const ROOM_USES = ['침실', '거실', '주방', '욕실', '서재', '기타'];
+export const sanitizeRoomNames = list => (Array.isArray(list) ? list : []).slice(0, 12).map(n => ({ x: r2(num(n?.x, -12, 12, 0)), y: r2(num(n?.y, -12, 12, 0)), name: String(n?.name ?? '').trim().slice(0, 12), use: ROOM_USES.includes(n?.use) ? n.use : '' })).filter(n => n.name || n.use);
 export const sanitizeWalls = (list, half) => Array.isArray(list) ? list.slice(0, MAX_WALLS).map(w => sanitizeWall(w, half)) : [];
 
 export const DOOR_WIDTH = .9, DOOR_HEIGHT = 2.1; // 평균 문 크기(폭 0.9m × 높이 2.1m)

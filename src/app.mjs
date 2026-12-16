@@ -1,6 +1,6 @@
 import { recommendVentilation } from './vent-forecast.mjs';
 import { buildRooms, doorsOf } from './rooms.mjs';
-import { MAX_WALLS, DOOR_HEIGHT, sanitizeWall, sanitizeWalls, wallBoxes, sanitizeNotch, sanitizeNotches, notchBoxes, touchesBox, MAX_POLY, defaultPoly, sanitizePoly, polyBlocks, polyBoxes } from './walls.mjs';
+import { MAX_WALLS, DOOR_HEIGHT, ROOM_USES, sanitizeRoomNames, sanitizeWall, sanitizeWalls, wallBoxes, sanitizeNotch, sanitizeNotches, notchBoxes, touchesBox, MAX_POLY, defaultPoly, sanitizePoly, polyBlocks, polyBoxes } from './walls.mjs';
 import { floorExposure, setupSunWorkspace } from './sun-workspace.mjs';
 let analysisState;
 const roomHistory = { undo: [], redo: [], before: null };
@@ -550,7 +550,7 @@ function litStrips(windows, list, sun, floor) {
 let ROOM_HEIGHT = 2.8; // 층고. render()가 설정에서 맞춘다
 // 3D 방 카메라. inside: 방 안 눈높이(1.5m)에서 둘러보기 — 창문 구멍으로 실제 주변 건물이 보인다. 아니면 방 밖 위에서 내려다보는 인형집 단면.
 const roomCam = { inside: true, yaw: 200, pitch: 40, dist: 12, pos: null, look: 0, lookPitch: 5 };
-let lastRoom = null, room3dCamera = null, doorDayKey = '', doorDayResult = null; // doorDay* : 하루 문 열림 계산 캐시(첫 그리기 전에 선언돼 있어야 한다)
+let lastRoom = null, room3dCamera = null, doorDayKey = '', doorDayResult = null, roomNamesKey = ''; // doorDay* : 하루 문 열림 계산 캐시(첫 그리기 전에 선언돼 있어야 한다)
 function aimInside() {
   const w = fitWindow(current()), c = roomLocal(w, 0), n = outDir(w.wall);
   const back = Math.min(2.5, (isEdgeWall(w.wall) ? Math.min(room.width, room.depth) : w.wall === 'north' || w.wall === 'south' ? room.depth : room.width) - .4);
@@ -1143,6 +1143,7 @@ function drawRoom(list, sun, floor) {
     ctx.font = '11px sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = 'rgba(255,255,255,.75)'; ctx.fillRect(c.x - tw / 2 - 2, c.y - 8, tw + 4, 15);
     ctx.fillStyle = '#2c2a26'; ctx.fillText(label, c.x, c.y + 4);
   });
+  { const L = currentRooms(); ctx.save(); ctx.font = 'bold 12px sans-serif'; ctx.textAlign = 'center'; ctx.lineJoin = 'round'; ctx.lineWidth = 3; for (const e of L.list) { const t = roomTag(L, e.id); if (!t) continue; const q = xy(e); ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.fillStyle = '#173d46'; ctx.strokeText(t, q.x, q.y); ctx.fillText(t, q.x, q.y); } ctx.restore(); } // 방 이름·용도
   drawWallOverlay(ctx, xy, unit); drawPolyOverlay(ctx, xy);
   // 가구별 오늘 햇빛 시간(10분 간격)
   const daySamples = settings.furniture.length ? furnitureDay(windows, list, floor) : [];
@@ -1273,10 +1274,10 @@ function drawWallOverlay(ctx, xy, unit) {
   const path = pts => { ctx.beginPath(); pts.forEach((p, i) => { const q = xy(p); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); }); };
   (settings.walls ?? []).forEach((w, i) => {
     if (w.doorState) {
-      const a0 = w.doorPos - w.doorW / 2, a1 = w.doorPos + w.doorW / 2, hinge = wallWorld(w, a0, 0);
-      const arc = Array.from({ length: 13 }, (_, k) => { const t = k / 12 * Math.PI / 2; return wallWorld(w, a0 + w.doorW * Math.cos(t), w.doorW * Math.sin(t)); });
+      const a0 = w.doorPos - w.doorW / 2, a1 = w.doorPos + w.doorW / 2, hinge = wallWorld(w, a0, 0), sd = w.doorFlip ? -1 : 1;
+      const arc = Array.from({ length: 13 }, (_, k) => { const t = k / 12 * Math.PI / 2; return wallWorld(w, a0 + w.doorW * Math.cos(t), sd * w.doorW * Math.sin(t)); });
       ctx.save(); ctx.lineCap = 'round'; ctx.strokeStyle = '#d99a2b'; ctx.lineWidth = 2;
-      if (w.doorState === 'open') { path(arc); ctx.stroke(); path([hinge, wallWorld(w, a0, w.doorW)]); ctx.lineWidth = 3; ctx.stroke(); }
+      if (w.doorState === 'open') { path(arc); ctx.stroke(); path([hinge, wallWorld(w, a0, sd * w.doorW)]); ctx.lineWidth = 3; ctx.stroke(); }
       else { ctx.setLineDash([3, 3]); ctx.globalAlpha = .6; path(arc); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1; path([hinge, wallWorld(w, a1, 0)]); ctx.lineWidth = 3; ctx.stroke(); }
       ctx.restore();
     }
@@ -1656,7 +1657,7 @@ async function restoreShare(code = new URLSearchParams(location.hash.slice(1)).g
   const s = state.settings;
   settings.roomWidth = s.roomWidth; settings.roomDepth = s.roomDepth; applyRoomSize(); // 창문 맞춤보다 먼저
   settings.furniture = s.furniture.map(f => keepInside(f, room.width, room.depth)); selectedFurniture = -1;
-  settings.floorHeight = s.floorHeight ?? 2.8; settings.ceilingHeight = s.ceilingHeight; settings.roomShape = s.roomShape; settings.partition = 'none'; settings.walls = sanitizeWalls([...(Array.isArray(s.walls) ? s.walls : []), ...(s.partition === 'open' || s.partition === 'closed' ? [legacyPartition(s.partition)] : [])], { x: room.width / 2, y: room.depth / 2 }); // 예전 저장의 칸막이는 벽 조각이 된다 settings.notch = undefined; settings.notches = Array.isArray(s.notches) ? sanitizeNotches(s.notches, room.width, room.depth) : s.notch ? [sanitizeNotch(s.notch, room.width, room.depth)] : undefined;
+  settings.floorHeight = s.floorHeight ?? 2.8; settings.ceilingHeight = s.ceilingHeight; settings.roomShape = s.roomShape; settings.partition = 'none'; settings.walls = sanitizeWalls([...(Array.isArray(s.walls) ? s.walls : []), ...(s.partition === 'open' || s.partition === 'closed' ? [legacyPartition(s.partition)] : [])], { x: room.width / 2, y: room.depth / 2 }); settings.roomNames = sanitizeRoomNames(s.roomNames); settings.notch = undefined; settings.notches = Array.isArray(s.notches) ? sanitizeNotches(s.notches, room.width, room.depth) : s.notch ? [sanitizeNotch(s.notch, room.width, room.depth)] : undefined;
   settings.poly = Array.isArray(s.poly) ? sanitizePoly(s.poly, room.width, room.depth) : undefined;
   if (s.windows.length) { settings.windows = s.windows.map(fitWindow); settings.selectedWindow = s.selectedWindow ?? 0; initWindows(); }
   for (const id of ['rotation', 'floor', 'minute', 'date']) if (s[id] !== undefined) { $(id).value = s[id]; settings[id] = $(id).value || settings[id]; }
@@ -1763,7 +1764,7 @@ $('getVent').onclick = async () => {
     const now = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 16);
     const layout = currentRooms();
     const windows = analysisState.all.map((w, i) => ({ ...w, bearing: windowBearing(room, w.wall),
-      name: (w.name || '창문 ' + (i + 1)) + ' · ' + facing(w), pos: roomLocal(w, 0), room: layout.windowRoom(roomLocal(w, 0)),
+      name: (w.name || '창문 ' + (i + 1)) + ' · ' + facing(w) + (roomTag(layout, layout.windowRoom(roomLocal(w, 0))) ? ' · ' + roomTag(layout, layout.windowRoom(roomLocal(w, 0))) : ''), pos: roomLocal(w, 0), room: layout.windowRoom(roomLocal(w, 0)),
       width: w.width * Math.min(w.openRatio ?? 1, w.openingType === 'casement' ? 1 : .5) })) // 미닫이는 창의 절반만 열린다
       .filter(w => !w.fixed && w.width > 0);
     // 들이는 창과 내보내는 창은 같은 방이거나 열린 문으로 이어진 방에 있어야 맞통풍 경로가 된다(닫힌 문 뒤는 제외).
@@ -1920,7 +1921,7 @@ $('alignFurniture').onclick = () => {
   render();
 };
 const captureRoom = () => JSON.stringify({ roomWidth: settings.roomWidth, roomDepth: settings.roomDepth,
-  floorHeight: settings.floorHeight, ceilingHeight: settings.ceilingHeight, roomShape: settings.roomShape, partition: settings.partition, notches: settings.notches, poly: settings.poly, walls: settings.walls ?? [], windows: settings.windows,
+  floorHeight: settings.floorHeight, ceilingHeight: settings.ceilingHeight, roomShape: settings.roomShape, partition: settings.partition, notches: settings.notches, poly: settings.poly, walls: settings.walls ?? [], roomNames: settings.roomNames ?? [], windows: settings.windows,
   furniture: settings.furniture, selectedWindow: settings.selectedWindow, anchor: roomAnchor });
 const syncHistory = () => { $('undoRoom').disabled = !roomHistory.undo.length; $('redoRoom').disabled = !roomHistory.redo.length; };
 function beginRoomEdit(event) {
@@ -1990,8 +1991,18 @@ function drawDoorLight(ctx, xy, openings, toSun, daySamples) {
     nOpen += a; nClosed += b;
     if (a && !b) { gain.push(p); far = Math.max(far, Math.min(...doors.map(d => Math.hypot(x - d.x, y - d.y)))); }
   }
+  // 문이 둘 이상이면 문마다 "그 문만 열고 나머지는 닫았을 때" 모두 닫았을 때보다 더 닿는 바닥.
+  let perText = '';
+  if (doors.length > 1) {
+    const per = settings.walls.flatMap((w, wi) => w.doorState ? [wi] : []).map(wi => {
+      const only = structureParts(false, settings.walls.map((w, j) => w.doorState ? { ...w, doorState: j === wi ? 'open' : 'closed' } : w)); let n = 0;
+      for (let x = -room.width / 2 + C / 2; x < room.width / 2; x += C) for (let y = -room.depth / 2 + C / 2; y < room.depth / 2; y += C) { const p = { x, y, z: .05 }; if (sunReaches(p, toSun, openings, only) && !sunReaches(p, toSun, openings, closed)) n++; }
+      return '벽 ' + (wi + 1) + ' ' + (n * C * C).toFixed(1) + '㎡';
+    });
+    perText = ' · 문 하나만 열면 더 닿는 곳: ' + per.join(', ');
+  }
   const m2 = n => (n * C * C).toFixed(1);
-  out.textContent = '문을 모두 열면 직사광이 닿는 바닥 ' + m2(nOpen) + '㎡, 닫으면 ' + m2(nClosed) + '㎡' + (gain.length ? ' · 문을 열어야 닿는 곳 ' + m2(gain.length) + '㎡(문에서 최대 ' + far.toFixed(1) + 'm)' : ' · 문 열림이 빛에 영향 없음') + dayText + ' · 문 크기 0.9×2.1m';
+  out.textContent = '문을 모두 열면 직사광이 닿는 바닥 ' + m2(nOpen) + '㎡, 닫으면 ' + m2(nClosed) + '㎡' + (gain.length ? ' · 문을 열어야 닿는 곳 ' + m2(gain.length) + '㎡(문에서 최대 ' + far.toFixed(1) + 'm)' : ' · 문 열림이 빛에 영향 없음') + perText + dayText + ' · 문 크기 0.9×2.1m';
   ctx.save(); ctx.fillStyle = 'rgba(244,184,72,.28)'; ctx.strokeStyle = 'rgba(214,150,40,.5)'; ctx.lineWidth = 1;
   for (const g of gain) { ctx.beginPath(); [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(([i, j], k) => { const q = xy({ x: g.x + i * C / 2, y: g.y + j * C / 2 }); k ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); }); ctx.closePath(); ctx.fill(); }
   ctx.restore();
@@ -2062,9 +2073,27 @@ for (const row of notchRows()) row.addEventListener('input', () => {
 });
 // 지금 구조(벽 조각·막힌 모서리·칸막이)로 나뉜 방과 문 연결.
 function currentRooms() { return buildRooms({ W: room.width, D: room.depth, boxes: structureParts(true), doors: doorsOf(settings.walls, settings.partition) }); }
+// 방 이름·용도는 방 안의 한 점에 붙어 있어, 벽을 옮겨 방 번호가 바뀌어도 그 점이 든 방에 따라간다.
+function roomTag(layout, id) { const n = (settings.roomNames ?? []).find(m => layout.labelAt(m.x, m.y) === id); return n ? [n.name, n.use].filter(Boolean).join(' · ') : ''; }
 function syncRoomsInfo() {
-  const r = currentRooms();
+  const r = currentRooms(), box = $('roomNames');
   $('roomsInfo').textContent = r.count > 1 ? '방 ' + r.count + '개 · 열린 문으로 이어진 곳 ' + r.edges.length + '군데' + (r.edges.length ? '' : ' (환기 경로는 같은 방 안의 창끼리만)') : '';
+  const key = r.list.map(e => [e.id, e.x, e.y, e.area.toFixed(1)].join(',')).join('|');
+  if (key === roomNamesKey) return;
+  roomNamesKey = key; box.replaceChildren();
+  for (const e of r.list) {
+    const row = document.createElement('div'), name = document.createElement('input'), use = document.createElement('select'), area = document.createElement('small');
+    row.className = 'rn-row'; name.maxLength = 12; name.placeholder = '방 이름(예: 안방)'; name.setAttribute('aria-label', '방 이름');
+    use.setAttribute('aria-label', '방 용도'); use.add(new Option('용도', '')); for (const u of ROOM_USES) use.add(new Option(u, u));
+    area.textContent = e.area.toFixed(1) + '㎡';
+    const cur = (settings.roomNames ?? []).find(m => r.labelAt(m.x, m.y) === e.id); name.value = cur?.name ?? ''; use.value = cur?.use ?? '';
+    const save = () => {
+      const L = currentRooms(), old = (settings.roomNames ?? []).filter(m => L.labelAt(m.x, m.y) !== e.id);
+      settings.roomNames = sanitizeRoomNames([...old, { x: e.x, y: e.y, name: name.value, use: use.value }]); render();
+    };
+    name.addEventListener('input', save); use.addEventListener('change', save);
+    row.append(name, use, area); box.append(row);
+  }
 }
 function syncWallUI() {
   const walls = settings.walls ?? [], pick = $('wallPick');
@@ -2075,6 +2104,7 @@ function syncWallUI() {
     $(id).disabled = !w; if (w && document.activeElement !== $(id)) $(id).value = w[key];
   }
   $('wallDoor').disabled = !w || w.len < .6; if (w && document.activeElement !== $('wallDoor')) $('wallDoor').value = w.doorState ?? 'none';
+  $('wallDoorFlip').disabled = !w?.doorState; if (document.activeElement !== $('wallDoorFlip')) $('wallDoorFlip').value = w?.doorFlip ? '1' : '0';
   for (const [id, key] of [['wallDoorPos', 'doorPos']]) { $(id).disabled = !w?.doorState; if (document.activeElement !== $(id)) $(id).value = w?.doorState ? w[key] : ''; }
   $('deleteWall').disabled = !w; $('addWall').disabled = $('addDoorWall').disabled = walls.length >= MAX_WALLS;
 }
@@ -2087,7 +2117,7 @@ const addWallPiece = extra => {
 $('addWall').onclick = () => addWallPiece();
 $('addDoorWall').onclick = () => addWallPiece({ len: Math.min(2.4, room.width / 2), doorState: 'open', doorW: .9 });
 $('wallPick').onchange = () => { selectedWall = $('wallPick').selectedIndex; render(); };
-for (const [id, key] of [['wallX', 'x'], ['wallY', 'y'], ['wallLen', 'len'], ['wallThick', 'thick'], ['wallRot', 'rot'], ['wallDoor', 'doorState'], ['wallDoorPos', 'doorPos']]) $(id).addEventListener(id === 'wallDoor' ? 'change' : 'input', () => {
+for (const [id, key] of [['wallX', 'x'], ['wallY', 'y'], ['wallLen', 'len'], ['wallThick', 'thick'], ['wallRot', 'rot'], ['wallDoor', 'doorState'], ['wallDoorPos', 'doorPos'], ['wallDoorFlip', 'doorFlip']]) $(id).addEventListener(id === 'wallDoor' || id === 'wallDoorFlip' ? 'change' : 'input', () => {
   const i = $('wallPick').selectedIndex, w = settings.walls?.[i];
   if (!w || $(id).value === '') return;
   settings.walls[i] = sanitizeWall({ ...w, [key]: $(id).value }, wallHalf()); render();
