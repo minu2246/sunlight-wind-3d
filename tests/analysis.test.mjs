@@ -93,3 +93,17 @@ test('최대 3개만 돌려준다', () => {
   const hours = ['10', '11', '12', '13', '14'].map(h => hour(`2026-12-16T${h}:00`));
   assert.equal(recommendVentilation(hours, windows, opt).best.length, 3);
 });
+
+test('닫힌 문으로 나뉜 방의 반대편 창은 출구로 쓰지 않는다', () => {
+  const split = [{ id: 's', bearing: 180, width: 1.8, zone: 'S' }, { id: 'n', bearing: 0, width: 1.2, zone: 'N' }];
+  const r = recommendVentilation([hour('2026-12-16T10:00')], split, opt);
+  assert.equal(r.best[0].inlet.id, 's');
+  assert.equal(r.best[0].outlet, undefined);
+  const same = recommendVentilation([hour('2026-12-16T10:00')], split.map(w => ({ ...w, zone: 'S' })), opt);
+  assert.equal(same.best[0].outlet.id, 'n');
+});
+
+test('열림 폭이 좁은 창은 들이는 창으로 덜 뽑힌다', () => {
+  const two = [{ id: 'a', bearing: 180, width: .2 }, { id: 'b', bearing: 180, width: 1.8 }];
+  assert.equal(recommendVentilation([hour('2026-12-16T10:00')], two, opt).best[0].inlet.id, 'b');
+});

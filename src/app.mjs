@@ -1,5 +1,5 @@
 import { recommendVentilation } from './vent-forecast.mjs';
-import { MAX_WALLS, sanitizeWall, sanitizeWalls, wallBoxes } from './walls.mjs';
+import { MAX_WALLS, sanitizeWall, sanitizeWalls, wallBoxes, sanitizeNotch, notchBox } from './walls.mjs';
 import { floorExposure, setupSunWorkspace } from './sun-workspace.mjs';
 let analysisState;
 const roomHistory = { undo: [], redo: [], before: null };
@@ -104,7 +104,7 @@ function fitWindow(w) {
   const n = (v, min, max, fallback) => { v = Number(v); return Number.isFinite(v) ? Math.max(min, Math.min(max, v)) : fallback; };
   const fh = sanitizeFloorHeight(settings.ceilingHeight ?? settings.floorHeight);
   const width = n(w.width, .3, wallLength(w.wall), 1.8), sill = n(w.sill, 0, Math.min(2.5, fh - .3), .9), slack = (wallLength(w.wall) - width) / 2;
-  return { wall: w.wall, name: typeof w.name === 'string' ? w.name.trim().slice(0, 40) : '', fixed: w.fixed === true, reveal: n(w.reveal, 0, 1, 0), openingType: w.openingType === "casement" ? "casement" : "sliding", width, sill, height: Math.round(Math.min(n(w.height, .3, fh, 1.2), fh - sill) * 100) / 100, offset: n(w.offset, -slack, slack, 0), awning: sanitizeAwning(w.awning) };
+  return { wall: w.wall, name: typeof w.name === 'string' ? w.name.trim().slice(0, 40) : '', fixed: w.fixed === true, reveal: n(w.reveal, 0, 1, 0), openRatio: n(w.openRatio, 0, 1, 1), openingType: w.openingType === "casement" ? "casement" : "sliding", width, sill, height: Math.round(Math.min(n(w.height, .3, fh, 1.2), fh - sill) * 100) / 100, offset: n(w.offset, -slack, slack, 0), awning: sanitizeAwning(w.awning) };
 }
 const current = () => settings.windows[settings.selectedWindow] ?? settings.windows[0];
 function storeSelected() { Object.assign(current(), fitWindow({ ...current(), wall: settings.wall, width: settings.winWidth, height: settings.winHeight, sill: settings.winSill })); }
@@ -819,7 +819,7 @@ function drawRoom3d() {
   }
   ctx.fillStyle = '#173d46'; ctx.font = 'bold 12px sans-serif'; ctx.textAlign = 'left';
   (inside ? ['방 안 · 끌기: 둘러보기 · 휠: 앞뒤'] : ['위에서 보기 · 끌기: 회전 · 휠: 확대']).forEach((text, i) => ctx.fillText(text, 12, 20 + 15 * i));
-  if (flowNote) { ctx.fillStyle = '#245f80'; `${REDUCE_MOTION ? '파란 화살표' : '바람 줄기'}: ${flowNote}`.split('\n').forEach((text, i) => ctx.fillText(text, 12, 53 + 16 * i)); }
+  if (flowNote) { ctx.fillStyle = '#245f80'; `${REDUCE_MOTION ? '파란 화살표' : '바람 줄기'} · 계절 통계: ${flowNote}`.split('\n').forEach((text, i) => ctx.fillText(text, 12, 53 + 16 * i)); }
 }
 // 바람 줄기 애니메이션: 3D 방 위에 겹친 캔버스(#room3dWind)에 그린다. 방 장면은 다시 그리지 않고 room3dCamera 투영만 쓴다.
 // 고정 바람길(유선)을 옅게 깔고, 그 위로 꼬리가 긴 줄기가 흐른다. 창밖 부분은 창 구멍 안에서만 보이게 잘라 낸다.
@@ -1116,12 +1116,24 @@ roomCanvas.addEventListener('contextmenu', event => event.preventDefault());
 const roomPoint = event => { const { unit, width, height } = roomTransform; return { x: (event.offsetX - width / 2) / unit, y: -(event.offsetY - height / 2) / unit }; };
 // 겹친 가구 중에선 높은 가구(러그 위 침대 등)를 잡는다.
 const furnitureAt = p => settings.furniture.reduce((best, f, i) => insideFurniture(f, p) && (best < 0 || sizeOf(f).h >= sizeOf(settings.furniture[best]).h) ? i : best, -1);
+// 벽 조각 잡기: 점을 벽 조각 자기 좌표(u 길이 방향, v 두께 방향)로 바꿔 상자 안인지 본다(여유 15cm). 위에 놓인 것부터.
+const wallAt = p => {
+  const walls = settings.walls ?? [];
+  for (let i = walls.length - 1; i >= 0; i--) {
+    const w = walls[i], a = w.rot * Math.PI / 180, c = Math.cos(a), s = Math.sin(a), dx = p.x - w.x, dy = p.y - w.y;
+    if (Math.abs(dx * c - dy * s) <= w.len / 2 + .15 && Math.abs(dx * s + dy * c) <= w.thick / 2 + .15) return i;
+  }
+  return -1;
+};
+let dragWall = null;
 roomCanvas.addEventListener('pointerdown', event => {
   if (event.button !== 0) return; // 창문·가구 추가·이동은 왼쪽 버튼(터치·펜 포함)만
   if (!roomTransform) return;
   // 가구가 벽에 붙어 있어도 가구를 먼저 잡는다(안 그러면 벽 가까이 누를 때 창문이 생긴다).
   const p = roomPoint(event), fi = furnitureAt(p);
   if (fi >= 0) { const f = settings.furniture[fi]; selectedFurniture = fi; dragFurniture = { index: fi, dx: p.x - f.x, dy: p.y - f.y }; roomCanvas.setPointerCapture(event.pointerId); render(); return; }
+  const wi = wallAt(p);
+  if (wi >= 0) { const w = settings.walls[wi]; $('wallPick').selectedIndex = wi; dragWall = { index: wi, dx: p.x - w.x, dy: p.y - w.y }; roomCanvas.setPointerCapture(event.pointerId); render(); return; }
   const hit = roomHit(event);
   if (hit.distance > .8) { if (selectedFurniture >= 0) { selectedFurniture = -1; render(); } return; }
   let index = settings.windows.findIndex(w => w.wall === hit.wall && Math.abs(w.offset - hit.offset) <= w.width / 2 + .2);
@@ -1130,12 +1142,13 @@ roomCanvas.addEventListener('pointerdown', event => {
 });
 roomCanvas.addEventListener('pointermove', event => {
   if (dragFurniture) { const p = roomPoint(event), f = settings.furniture[dragFurniture.index]; Object.assign(f, keepInside({ ...f, x: p.x - dragFurniture.dx, y: p.y - dragFurniture.dy }, room.width, room.depth)); render(); return; }
+  if (dragWall) { const p = roomPoint(event); settings.walls[dragWall.index] = sanitizeWall({ ...settings.walls[dragWall.index], x: p.x - dragWall.dx, y: p.y - dragWall.dy }, wallHalf()); render(); return; }
   if (dragWindow === null) return;
   const hit = roomHit(event), w = settings.windows[dragWindow];
   Object.assign(w, fitWindow({ ...w, wall: hit.wall, offset: hit.offset }));
   selectWindow(dragWindow); render();
 });
-roomCanvas.addEventListener('pointerup', () => { dragWindow = null; dragFurniture = null; });
+roomCanvas.addEventListener('pointerup', () => { dragWindow = null; dragFurniture = null; dragWall = null; });
 // 방 크기 바꾸기: 창문은 벽 안으로 다시 맞추고, 가구는 방 안으로 끌어온다. 외벽 클릭으로 놓은 방(창 벽 = 남쪽 벽)은 창 벽이 외벽에 붙어 있도록 중심을 옮긴다.
 for (const id of ['roomWidth', 'roomDepth']) $(id).addEventListener('change', () => {
   const oldDepth = room.depth;
@@ -1206,7 +1219,7 @@ function drawWind(windows, list, floor) {
   document.querySelectorAll('#windSeasons button').forEach(b => b.classList.toggle('active', b.dataset.season === id));
   document.querySelectorAll('#windPeriods button').forEach(b => b.classList.toggle('active', b.dataset.period === windTime));
   const { ctx, width, height } = canvas('windRose');
-  const cx = width / 2, cy = height / 2, R = Math.min(width, height) / 2 - 28;
+  const cx = width / 2, cy = height / 2, R = Math.max(1, Math.min(width, height) / 2 - 28); // 바람 패널이 숨겨진(햇빛 모드) 동안은 캔버스 크기가 0이라 음수 반지름 오류가 났다
   const at = (bearing, r) => ({ x: cx + r * Math.sin(rad(bearing)), y: cy - r * Math.cos(rad(bearing)) });
   ctx.strokeStyle = '#d6dfdb'; ctx.lineWidth = 1;
   for (const f of [1 / 3, 2 / 3, 1]) { ctx.beginPath(); ctx.arc(cx, cy, R * f, 0, Math.PI * 2); ctx.stroke(); }
@@ -1437,7 +1450,7 @@ async function restoreShare(code = new URLSearchParams(location.hash.slice(1)).g
   const s = state.settings;
   settings.roomWidth = s.roomWidth; settings.roomDepth = s.roomDepth; applyRoomSize(); // 창문 맞춤보다 먼저
   settings.furniture = s.furniture.map(f => keepInside(f, room.width, room.depth)); selectedFurniture = -1;
-  settings.floorHeight = s.floorHeight ?? 2.8; settings.ceilingHeight = s.ceilingHeight; settings.roomShape = s.roomShape; settings.partition = s.partition; settings.walls = sanitizeWalls(s.walls, { x: room.width / 2, y: room.depth / 2 });
+  settings.floorHeight = s.floorHeight ?? 2.8; settings.ceilingHeight = s.ceilingHeight; settings.roomShape = s.roomShape; settings.partition = s.partition; settings.walls = sanitizeWalls(s.walls, { x: room.width / 2, y: room.depth / 2 }); settings.notch = s.notch && sanitizeNotch(s.notch, room.width, room.depth);
   if (s.windows.length) { settings.windows = s.windows.map(fitWindow); settings.selectedWindow = s.selectedWindow ?? 0; initWindows(); }
   for (const id of ['rotation', 'floor', 'minute', 'date']) if (s[id] !== undefined) { $(id).value = s[id]; settings[id] = $(id).value || settings[id]; }
   $('placeQuery').value = state.place.name; searchResults = [state.place];
@@ -1456,9 +1469,14 @@ setupSunWorkspace({
     const day = daysFor(date, [win], analysisState.ctxSun, 5)[0];
     return { date, total: day.total, unknownMinutes: day.unknownMinutes };
   }),
-  exposure: () => floorExposure(room.width, room.depth,
+  exposure: () => ({ ...floorExposure(room.width, room.depth,
     furnitureDay(analysisState.all, analysisState.ctxSun.buildings, analysisState.ctxSun.floor),
-    [...settings.furniture.flatMap(furnitureParts), ...structureParts()])
+    [...settings.furniture.flatMap(furnitureParts), ...structureParts()]),
+    // 히트맵 위에 그릴 윤곽(방 좌표): 가구·벽 조각 다각형, 창문 선분
+    width: room.width, depth: room.depth,
+    shapes: [...settings.furniture.map(f => partCorners({ x0: -sizeOf(f).w / 2, x1: sizeOf(f).w / 2, y0: -sizeOf(f).d / 2, y1: sizeOf(f).d / 2, cx: f.x, cy: f.y, rot: f.rot })),
+      ...structureParts().map(partCorners)],
+    windows: analysisState.all.map(w => [roomLocal(w, -w.width / 2), roomLocal(w, w.width / 2)]) })
 });
 $('compareA').value = settings.date.slice(0, 4) + '-06-21';
 $('compareB').value = settings.date.slice(0, 4) + '-12-22';
@@ -1468,9 +1486,10 @@ function updateAnalysis(next) {
   const selected = next.all[settings.selectedWindow] ?? next.all[0];
   if ($('windowLabel') && document.activeElement !== $('windowLabel')) $('windowLabel').value = selected.name || '';
   if ($('fixedWindow')) $('fixedWindow').checked = selected.fixed === true;
+  if (document.activeElement !== $('openPct')) $('openPct').value = Math.round((selected.openRatio ?? 1) * 100);
   if ($('roomShape')) $('roomShape').value = settings.roomShape ?? 'rectangle';
   if ($('partition')) $('partition').value = settings.partition ?? 'none';
-  syncWallUI();
+  syncWallUI(); syncNotchUI();
   if ($('windowReveal') && document.activeElement !== $('windowReveal')) $('windowReveal').value = selected.reveal ?? 0;
   if ($('openingType')) $('openingType').value = selected.openingType ?? 'sliding';
   if ($('ceilingHeight') && document.activeElement !== $('ceilingHeight')) $('ceilingHeight').value = ROOM_HEIGHT;
@@ -1491,6 +1510,26 @@ function updateAnalysis(next) {
   analysisState = { ...next, key, exposureKey };
 }
 
+// 환기 카드 그림: 방을 위에서 본 네모에 들어오는 바람(청록 실선 화살표)과 나가는 바람, 그 사이를 잇는 점선.
+function ventArrows(inlet, outlet) {
+  const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 100 100'); svg.setAttribute('class', 'vent-arrows'); svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', '바람 경로: ' + inlet.name + (outlet ? ' 에서 ' + outlet.name : ''));
+  const pos = { north: [50, 22], south: [50, 78], west: [22, 50], east: [78, 50] }, into = { north: [0, 1], south: [0, -1], west: [1, 0], east: [-1, 0] };
+  const el = (tag, attrs) => { const n = document.createElementNS(NS, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); svg.append(n); return n; };
+  svg.insertAdjacentHTML('beforeend', '<defs><marker id="ventHead" viewBox="0 0 6 6" refX="4" refY="3" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L6 3L0 6z" fill="#13a39b"/></marker></defs>');
+  el('rect', { x: 22, y: 22, width: 56, height: 56, fill: '#f6fbfb', stroke: '#173d46', 'stroke-width': 3 });
+  const pt = (w, k) => { const [x, y] = pos[w.wall], [dx, dy] = into[w.wall]; return [x + dx * k, y + dy * k]; };
+  const line = (p, q, extra = {}) => el('line', { x1: p[0], y1: p[1], x2: q[0], y2: q[1], stroke: '#13a39b', 'stroke-width': 3.5, 'stroke-linecap': 'round', ...extra });
+  const inStart = pt(inlet, -18), inEnd = pt(inlet, 10);
+  line(inStart, inEnd, { 'marker-end': 'url(#ventHead)' });
+  if (outlet) {
+    const outStart = pt(outlet, 10), outEnd = pt(outlet, -18);
+    line(inEnd, outStart, { 'stroke-dasharray': '3 4', 'stroke-width': 2, opacity: .7 });
+    line(outStart, outEnd, { 'marker-end': 'url(#ventHead)' });
+  }
+  return svg;
+}
 $('getVent').onclick = async () => {
   const button = $('getVent'), status = $('ventStatus'), results = $('ventResults');
   const { latitude, longitude } = site;
@@ -1507,13 +1546,16 @@ $('getVent').onclick = async () => {
     }
     const now = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 16);
     const windows = analysisState.all.map((w, i) => ({ ...w, bearing: windowBearing(room, w.wall),
-      name: (w.name || '창문 ' + (i + 1)) + ' · ' + facing(w) })).filter(w => !w.fixed);
+      name: (w.name || '창문 ' + (i + 1)) + ' · ' + facing(w),
+      width: w.width * (w.openRatio ?? 1), zone: settings.partition === 'closed' ? { north: 'N', south: 'S' }[w.wall] : undefined }))
+      .filter(w => !w.fixed && w.width > 0);
     const { missing, best } = recommendVentilation(data.hours, windows, { now, goal });
     status.textContent = (best.length ? '조회 ' + new Date(data.fetchedAt).toLocaleTimeString('ko-KR', { timeZone: 'Asia/Seoul' }) :
       '지금부터 추천할 수 있는 시간대가 없습니다.') + (missing ? ' · 자료가 부족한 ' + missing + '개 시간 제외' : '');
     for (const { hour, inlet, outlet } of best) {
-      const row = document.createElement('li');
-      row.textContent = hour.time.replace('T',' ') + ' KST · ' + inlet.name +
+      const row = document.createElement('li'), text = document.createElement('span');
+      row.className = 'vent-card'; row.append(ventArrows(inlet, outlet), text);
+      text.textContent = hour.time.replace('T',' ') + ' KST · ' + inlet.name +
         (outlet ? ' → ' + outlet.name + ' · 맞통풍 후보' : ' · 단일 창문 환기') +
         ' · ' + labelBearing(hour.wind_direction_10m) + '에서 ' + hour.wind_speed_10m + 'm/s' +
         ' · ' + hour.temperature_2m + '°C · 강수 ' + hour.precipitation_probability + '% · PM2.5 ' + hour.pm25 + 'μg/m³';
@@ -1525,6 +1567,7 @@ $('getVent').onclick = async () => {
 $('ventGoal').onchange = () => { $('ventResults').replaceChildren(); $('ventStatus').textContent = '예보 보기를 눌러 새 기준을 적용하세요.'; };
 
 $('windowLabel')?.addEventListener('change', event => { current().name = event.target.value.trim(); render(); });
+$('openPct').addEventListener('change', event => { const v = Number(event.target.value); current().openRatio = Number.isFinite(v) ? Math.max(0, Math.min(100, v)) / 100 : 1; render(); });
 $('fixedWindow')?.addEventListener('change', event => { current().fixed = event.target.checked; render(); });
 
 const savedKey = 'sunlight-saved-rooms';
@@ -1659,7 +1702,7 @@ $('alignFurniture').onclick = () => {
   render();
 };
 const captureRoom = () => JSON.stringify({ roomWidth: settings.roomWidth, roomDepth: settings.roomDepth,
-  floorHeight: settings.floorHeight, ceilingHeight: settings.ceilingHeight, roomShape: settings.roomShape, partition: settings.partition, walls: settings.walls ?? [], windows: settings.windows,
+  floorHeight: settings.floorHeight, ceilingHeight: settings.ceilingHeight, roomShape: settings.roomShape, partition: settings.partition, notch: settings.notch, walls: settings.walls ?? [], windows: settings.windows,
   furniture: settings.furniture, selectedWindow: settings.selectedWindow, anchor: roomAnchor });
 const syncHistory = () => { $('undoRoom').disabled = !roomHistory.undo.length; $('redoRoom').disabled = !roomHistory.redo.length; };
 function beginRoomEdit(event) {
@@ -1705,7 +1748,7 @@ function structureParts() {
   const w = room.width / 2, d = room.depth / 2, h = ROOM_HEIGHT;
   const box = (x0,x1,y0,y1,z0,top,color='#9d9a8e') => ({x0,x1,y0,y1,z0,h:top,cx:0,cy:0,rot:0,color});
   const parts = [];
-  if (settings.roomShape === 'l') parts.push(box(w * .35,w,d * .35,d,0,h));
+  if (settings.roomShape === 'l') parts.push(notchBox(settings.notch, room.width, room.depth, h));
   parts.push(...wallBoxes(settings.walls, h));
   if (settings.partition === 'open' || settings.partition === 'closed') {
     parts.push(box(-w,-.4,-.06,.06,0,h), box(.4,w,-.06,.06,0,h), box(-.4,.4,-.06,.06,2.05,h));
@@ -1713,6 +1756,17 @@ function structureParts() {
   }
   return parts;
 }
+function syncNotchUI() {
+  const on = settings.roomShape === 'l', n = sanitizeNotch(settings.notch, room.width, room.depth);
+  $('notchBox').hidden = !on;
+  if (!on) return;
+  if (document.activeElement !== $('notchW')) $('notchW').value = n.w;
+  if (document.activeElement !== $('notchD')) $('notchD').value = n.d;
+  $('notchCorner').value = n.corner;
+}
+for (const id of ['notchW', 'notchD', 'notchCorner']) $(id).addEventListener('input', () => {
+  settings.notch = sanitizeNotch({ corner: $('notchCorner').value, w: $('notchW').value, d: $('notchD').value }, room.width, room.depth); render();
+});
 function syncWallUI() {
   const walls = settings.walls ?? [], pick = $('wallPick');
   if (pick.options.length !== walls.length) pick.replaceChildren(...walls.map((_, i) => new Option('벽 ' + (i + 1), i)));

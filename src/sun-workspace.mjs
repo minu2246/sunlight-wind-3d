@@ -47,7 +47,7 @@ export function setupSunWorkspace({ date, minute, comparison, exposure }) {
     get('exposureLegend').hidden = canvas.hidden;
     get('exposureHint').textContent = canvas.hidden ? '위 평면도에 선택 시각의 직사광이 표시됩니다.' : '짙은 파랑 0분 · 주황은 이 방에서 가장 오래 받은 구역. 셀을 눌러 시간을 확인하세요.';
     if (canvas.hidden) return;
-    const { cols, rows, minutes } = exposure();
+    const { cols, rows, minutes, width: roomW, depth: roomD, shapes = [], windows: winLines = [] } = exposure();
     const width = 480, height = Math.round(width * rows / cols);
     canvas.width = width; canvas.height = height;
     const ctx = canvas.getContext('2d'), max = Math.max(1, ...minutes);
@@ -60,6 +60,12 @@ export function setupSunWorkspace({ date, minute, comparison, exposure }) {
         ctx.fillRect(x * width / cols, y * height / rows, Math.ceil(width / cols), Math.ceil(height / rows));
       }
     }
+    // 가구·벽 윤곽(흰 실선)과 창문(주황 굵은 선)을 위에 겹쳐 그린다. 위쪽이 방 모델의 북쪽.
+    const px = p => [(p.x + roomW / 2) / roomW * width, (roomD / 2 - p.y) / roomD * height];
+    ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(255,255,255,.85)';
+    for (const poly of shapes) { ctx.beginPath(); poly.forEach((p, k) => { const [x, y] = px(p); k ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }); ctx.closePath(); ctx.stroke(); }
+    ctx.lineWidth = 4; ctx.strokeStyle = '#f08a2c';
+    for (const [a, b] of winLines) { const [x1, y1] = px(a), [x2, y2] = px(b); ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); }
     canvas.onclick = event => {
       const rect = canvas.getBoundingClientRect();
       const x = Math.min(cols - 1, Math.floor((event.clientX - rect.left) * cols / rect.width));
