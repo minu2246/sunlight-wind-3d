@@ -507,7 +507,8 @@ function furnitureLit(parts, i, toSun, openings) {
 function furnitureShadows(parts, toSun) {
   if (toSun.z <= 0) return [];
   const light = { x: -toSun.x, y: -toSun.y, z: -toSun.z };
-  return parts.map(b => { const pts = [b.z0, b.h].flatMap(z => partCorners(b).map(p => ({ ...p, z }))); return convexHull((projectAlong(pts, light, 'z', 0) || []).map(p => ({ x: p.x, y: p.y }))); });
+  // 바닥에 닿은 아랫면(z0=0)은 projectAlong이 거부(t=0)하므로 그대로 쓰고, 떠 있는 면만 비춘다.
+  return parts.map(b => { const at = z => partCorners(b).map(p => ({ ...p, z })), low = b.z0 > 1e-6 ? projectAlong(at(b.z0), light, 'z', 0) || [] : at(0); return convexHull([...low, ...(projectAlong(at(b.h), light, 'z', 0) || [])].map(p => ({ x: p.x, y: p.y }))); });
 }
 // 하루 10분 간격의 창 조각(창밖 건물 차폐 계산이 무거우므로 가구·시각과 무관하게 캐시). 가구별 하루 햇빛 시간은 이것으로 빠르게 다시 구한다.
 let furnitureDayKey = '', furnitureDaySamples = [];
@@ -776,6 +777,7 @@ function drawRoom3d() {
     }
     return out;
   };
+  const toSunV = { x: -light.x, y: -light.y, z: -light.z }, wallOpenings = openingsOf(strips), wallBoxes3d = parts.flat();
   const drawPart = ({ b, i, cs }) => {
       const n = cs.length, at = z => cs.map(p => ({ ...p, z })), lo = at(b.z0), hi = at(b.h), mid = (b.z0 + b.h) / 2;
       // 옆면: 모서리 j→j+1. 바깥 방향 = 두 모서리 가운데 − 부품 가운데(수평). 원기둥은 12면.
@@ -785,7 +787,7 @@ function drawRoom3d() {
         { n: { x: 0, y: 0, z: -1 }, c: { x: cx, y: cy, z: b.z0 }, pts: lo },
         ...cs.map((a, j) => {
           const c = cs[(j + 1) % n], m = { x: (a.x + c.x) / 2, y: (a.y + c.y) / 2 };
-          return { n: { x: m.x - cx, y: m.y - cy, z: 0 }, c: { ...m, z: mid }, pts: [lo[j], lo[(j + 1) % n], hi[(j + 1) % n], hi[j]], side: true, m };
+          return { n: { x: m.x - cx, y: m.y - cy, z: 0 }, c: { ...m, z: mid }, pts: [lo[j], lo[(j + 1) % n], hi[(j + 1) % n], hi[j]], side: true, m, ab: [a, c] };
         })
       ];
       for (const face of faces) {
@@ -796,11 +798,19 @@ function drawRoom3d() {
         if (ends.length === 2) { const g = ctx.createLinearGradient(ends[0].x, ends[0].y, ends[1].x, ends[1].y); g.addColorStop(0, shade(b.color, kk)); g.addColorStop(1, shade(b.color, kk * .78)); ctx.fillStyle = g; }
         else ctx.fillStyle = shade(b.color, face.n.z < 0 ? kk * .6 : kk);
         ctx.fill();
-        if (face.side && i >= settings.furniture.length && strips.length) { // 벽 조각·윤곽 변 벽·칸막이 옆면: 창을 지난 햇빛 자국(해 쪽을 보는 면만)
-          const nl = Math.hypot(face.n.x, face.n.y) || 1, nn = { x: face.n.x / nl, y: face.n.y / nl, z: 0 }, dn = dot3(light, nn), cosI = -dn;
+        if (face.side && i >= settings.furniture.length && strips.length) { // 벽 조각·윤곽 변 벽·칸막이 옆면: 창을 지난 햇빛 자국(해 쪽을 보는 면만). 면을 0.15m 칸으로 나눠 칸마다 직사광이 닿는지(다른 벽·가구가 가리면 빠짐) 본다.
+          const nl = Math.hypot(face.n.x, face.n.y) || 1, nn = { x: face.n.x / nl, y: face.n.y / nl }, cosI = -dot3(light, { ...nn, z: 0 });
           if (cosI > .02) {
-            const hits = strips.map(st => quad(st.win, st.a, st.b).map(P => { const t = ((face.c.x - P.x) * nn.x + (face.c.y - P.y) * nn.y) / dn; return t > 0 ? { x: P.x + light.x * t, y: P.y + light.y * t, z: P.z + light.z * t } : null; })).filter(q => q.every(Boolean));
-            if (hits.length) { ctx.save(); if (path(face.pts) !== false) { ctx.clip(); ctx.beginPath(); for (const q of hits) path(q, false); ctx.fillStyle = `rgba(255,196,80,${(.3 + .6 * cosI).toFixed(2)})`; ctx.fill(); } ctx.restore(); }
+            const [A, B] = face.ab, H = b.h - b.z0, nu = Math.min(40, Math.max(1, Math.ceil(Math.hypot(B.x - A.x, B.y - A.y) / .15))), nv = Math.min(24, Math.max(1, Math.ceil(H / .15)));
+            const others = wallBoxes3d.filter(o => o !== b); let any = false;
+            ctx.save(); path(face.pts); ctx.clip(); ctx.beginPath();
+            for (let u = 0; u < nu; u++) for (let v = 0; v < nv; v++) {
+              const q = (uu, vv) => ({ x: A.x + (B.x - A.x) * uu / nu, y: A.y + (B.y - A.y) * uu / nu, z: b.z0 + H * vv / nv });
+              if (!sunReaches({ ...q(u + .5, v + .5), x: q(u + .5, 0).x + nn.x * .02, y: q(u + .5, 0).y + nn.y * .02 }, toSunV, wallOpenings, others)) continue;
+              any = true; path([q(u - .06, v - .06), q(u + 1.06, v - .06), q(u + 1.06, v + 1.06), q(u - .06, v + 1.06)], false);
+            }
+            if (any) { ctx.fillStyle = `rgba(255,196,80,${(.3 + .6 * cosI).toFixed(2)})`; ctx.fill(); }
+            ctx.restore(); path(face.pts); // 이어지는 윤곽선·강조가 칸 경로가 아니라 면 경로를 쓰도록 되돌린다
           }
         }
         if (face.top && b.main && furnitureNow[i] > 0) { ctx.fillStyle = `rgba(255,196,80,${(.3 + .55 * furnitureNow[i]).toFixed(2)})`; ctx.fill(); }
