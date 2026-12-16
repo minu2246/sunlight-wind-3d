@@ -59,7 +59,7 @@ test('문 값은 범위로 맞추고 문이 없으면 필드가 없다', () => {
   assert.equal('doorState' in sanitizeWall({ len: 2 }), false);
   assert.equal('doorState' in sanitizeWall({ len: .5, doorState: 'open' }), false);
   const w = sanitizeWall({ len: 2, doorState: 'open', doorW: 9, doorPos: 9 });
-  assert.deepEqual([w.doorW, w.doorPos], [1.5, .25]);
+  assert.deepEqual([w.doorW, w.doorPos], [.9, .55]); // 문 폭은 0.9m 고정(벽이 짧으면 벽 길이 - 0.1)
   const mid = sanitizeWall({ len: 3, doorState: 'open', doorW: .9 });
   assert.equal(wallBoxes([mid], H).length, 3);
   assert.equal(wallBoxes([{ ...mid, doorState: 'closed' }], H).length, 4);

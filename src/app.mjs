@@ -1,6 +1,6 @@
 import { recommendVentilation } from './vent-forecast.mjs';
 import { buildRooms, doorsOf } from './rooms.mjs';
-import { MAX_WALLS, sanitizeWall, sanitizeWalls, wallBoxes, sanitizeNotch, sanitizeNotches, notchBoxes, touchesBox, MAX_POLY, defaultPoly, sanitizePoly, polyBlocks, polyBoxes } from './walls.mjs';
+import { MAX_WALLS, DOOR_HEIGHT, sanitizeWall, sanitizeWalls, wallBoxes, sanitizeNotch, sanitizeNotches, notchBoxes, touchesBox, MAX_POLY, defaultPoly, sanitizePoly, polyBlocks, polyBoxes } from './walls.mjs';
 import { floorExposure, setupSunWorkspace } from './sun-workspace.mjs';
 let analysisState;
 const roomHistory = { undo: [], redo: [], before: null };
@@ -1097,6 +1097,7 @@ function drawRoom(list, sun, floor) {
     ctx.fillStyle = 'rgba(244,184,72,.6)'; ctx.fill(); ctx.restore();
   }
   ctx.restore();
+  drawDoorLight(ctx, xy, openings, toSun);
   // 가구: 윗면에 해가 들면 노랗게(닿는 몫만큼 진하게). 선택한 가구는 주황 테두리.
   // 낮은 가구(러그 등)부터 칠해 위에 놓인 가구가 보이게.
   const poly = pts => { ctx.beginPath(); pts.forEach((p, j) => { const q = xy(p); j ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); }); ctx.closePath(); };
@@ -1938,7 +1939,25 @@ $('photoCompare').addEventListener('toggle', () => { photoLayout.classList.toggl
 
 // 윤곽 변에 창문이 있으면 윤곽 밖을 바깥 공기로 본다(덩어리 대신 비움). raw = true면 방 나누기용으로 예전처럼 막힌 덩어리를 포함한다.
 function polyOpen() { return settings.roomShape === 'free' && settings.windows.some(w => isEdgeWall(validWall(w.wall))); }
-function structureParts(raw = false) {
+// 문을 모두 열었을 때와 모두 닫았을 때 바닥(0.25m 격자)에 직사광이 닿는 면적을 비교한다. 열어야만 닿는 곳은 평면도에 연하게 칠하고, 문에서 가장 먼 거리를 글로 알려 준다.
+function drawDoorLight(ctx, xy, openings, toSun) {
+  const doors = doorsOf(settings.walls, 'none'), out = $('doorLight'); out.hidden = !doors.length;
+  if (!doors.length) return;
+  if (!openings.length) { out.textContent = '지금은 방 안에 직사광이 없어 문 열림 효과를 계산하지 않아요.'; return; }
+  const set = st => structureParts(false, settings.walls.map(w => w.doorState ? { ...w, doorState: st } : w)), opened = set('open'), closed = set('closed'), C = .25;
+  let nOpen = 0, nClosed = 0, far = 0; const gain = [];
+  for (let x = -room.width / 2 + C / 2; x < room.width / 2; x += C) for (let y = -room.depth / 2 + C / 2; y < room.depth / 2; y += C) {
+    const p = { x, y, z: .05 }, a = sunReaches(p, toSun, openings, opened), b = sunReaches(p, toSun, openings, closed);
+    nOpen += a; nClosed += b;
+    if (a && !b) { gain.push(p); far = Math.max(far, Math.min(...doors.map(d => Math.hypot(x - d.x, y - d.y)))); }
+  }
+  const m2 = n => (n * C * C).toFixed(1);
+  out.textContent = '문을 모두 열면 직사광이 닿는 바닥 ' + m2(nOpen) + '㎡, 닫으면 ' + m2(nClosed) + '㎡' + (gain.length ? ' · 문을 열어야 닿는 곳 ' + m2(gain.length) + '㎡(문에서 최대 ' + far.toFixed(1) + 'm)' : ' · 문 열림이 빛에 영향 없음') + ' · 문 크기 0.9×2.1m';
+  ctx.save(); ctx.fillStyle = 'rgba(244,184,72,.28)'; ctx.strokeStyle = 'rgba(214,150,40,.5)'; ctx.lineWidth = 1;
+  for (const g of gain) { ctx.beginPath(); [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(([i, j], k) => { const q = xy({ x: g.x + i * C / 2, y: g.y + j * C / 2 }); k ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); }); ctx.closePath(); ctx.fill(); }
+  ctx.restore();
+}
+function structureParts(raw = false, walls = settings.walls) {
   const w = room.width / 2, d = room.depth / 2, h = ROOM_HEIGHT;
   const box = (x0,x1,y0,y1,z0,top,color='#9d9a8e') => ({x0,x1,y0,y1,z0,h:top,cx:0,cy:0,rot:0,color});
   const parts = [];
@@ -1947,10 +1966,10 @@ function structureParts(raw = false) {
     const open = !raw && polyOpen(), gaps = open ? settings.windows.map(fitWindow).filter(w => isEdgeWall(w.wall)).map(w => ({ edge: edgeIndex(w.wall), u0: w.offset - w.width / 2, u1: w.offset + w.width / 2, z0: w.sill, z1: w.sill + w.height })) : [];
     parts.push(...polyBoxes(currentPoly(), room.width, room.depth, h, { open, gaps }));
   }
-  parts.push(...wallBoxes(settings.walls, h));
+  parts.push(...wallBoxes(walls, h));
   if (settings.partition === 'open' || settings.partition === 'closed') {
     parts.push(box(-w,-.4,-.06,.06,0,h), box(.4,w,-.06,.06,0,h), box(-.4,.4,-.06,.06,2.05,h));
-    if (settings.partition === 'closed') parts.push(box(-.4,.4,-.045,.045,0,2.05,'#9d724e'));
+    if (settings.partition === 'closed') parts.push(box(-.4,.4,-.045,.045,0,DOOR_HEIGHT,'#9d724e'));
   }
   return parts;
 }
@@ -2017,11 +2036,11 @@ function syncWallUI() {
     $(id).disabled = !w; if (w && document.activeElement !== $(id)) $(id).value = w[key];
   }
   $('wallDoor').disabled = !w || w.len < .6; if (w && document.activeElement !== $('wallDoor')) $('wallDoor').value = w.doorState ?? 'none';
-  for (const [id, key] of [['wallDoorPos', 'doorPos'], ['wallDoorW', 'doorW']]) { $(id).disabled = !w?.doorState; if (document.activeElement !== $(id)) $(id).value = w?.doorState ? w[key] : ''; }
+  for (const [id, key] of [['wallDoorPos', 'doorPos']]) { $(id).disabled = !w?.doorState; if (document.activeElement !== $(id)) $(id).value = w?.doorState ? w[key] : ''; }
   $('deleteWall').disabled = !w; $('addWall').disabled = $('addDoorWall').disabled = walls.length >= MAX_WALLS;
 }
 const wallHalf = () => ({ x: room.width / 2, y: room.depth / 2 });
-function legacyPartition(door) { return { x: 0, y: 0, rot: 0, len: room.width, thick: .12, doorState: door, doorW: .8 }; }
+function legacyPartition(door) { return { x: 0, y: 0, rot: 0, len: room.width, thick: .12, doorState: door }; }
 const addWallPiece = extra => {
   settings.walls = [...(settings.walls ?? []), sanitizeWall({ len: Math.min(2, room.width / 2), ...extra }, wallHalf())];
   selectedWall = settings.walls.length - 1; render(); $('wallPick').selectedIndex = selectedWall; syncWallUI();
@@ -2029,7 +2048,7 @@ const addWallPiece = extra => {
 $('addWall').onclick = () => addWallPiece();
 $('addDoorWall').onclick = () => addWallPiece({ len: Math.min(2.4, room.width / 2), doorState: 'open', doorW: .9 });
 $('wallPick').onchange = () => { selectedWall = $('wallPick').selectedIndex; render(); };
-for (const [id, key] of [['wallX', 'x'], ['wallY', 'y'], ['wallLen', 'len'], ['wallThick', 'thick'], ['wallRot', 'rot'], ['wallDoor', 'doorState'], ['wallDoorPos', 'doorPos'], ['wallDoorW', 'doorW']]) $(id).addEventListener(id === 'wallDoor' ? 'change' : 'input', () => {
+for (const [id, key] of [['wallX', 'x'], ['wallY', 'y'], ['wallLen', 'len'], ['wallThick', 'thick'], ['wallRot', 'rot'], ['wallDoor', 'doorState'], ['wallDoorPos', 'doorPos']]) $(id).addEventListener(id === 'wallDoor' ? 'change' : 'input', () => {
   const i = $('wallPick').selectedIndex, w = settings.walls?.[i];
   if (!w || $(id).value === '') return;
   settings.walls[i] = sanitizeWall({ ...w, [key]: $(id).value }, wallHalf()); render();
