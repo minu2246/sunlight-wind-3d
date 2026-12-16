@@ -1630,7 +1630,7 @@ async function restoreShare(code = new URLSearchParams(location.hash.slice(1)).g
   const s = state.settings;
   settings.roomWidth = s.roomWidth; settings.roomDepth = s.roomDepth; applyRoomSize(); // 창문 맞춤보다 먼저
   settings.furniture = s.furniture.map(f => keepInside(f, room.width, room.depth)); selectedFurniture = -1;
-  settings.floorHeight = s.floorHeight ?? 2.8; settings.ceilingHeight = s.ceilingHeight; settings.roomShape = s.roomShape; settings.partition = s.partition; settings.walls = sanitizeWalls(s.walls, { x: room.width / 2, y: room.depth / 2 }); settings.notch = undefined; settings.notches = Array.isArray(s.notches) ? sanitizeNotches(s.notches, room.width, room.depth) : s.notch ? [sanitizeNotch(s.notch, room.width, room.depth)] : undefined;
+  settings.floorHeight = s.floorHeight ?? 2.8; settings.ceilingHeight = s.ceilingHeight; settings.roomShape = s.roomShape; settings.partition = 'none'; settings.walls = sanitizeWalls([...(Array.isArray(s.walls) ? s.walls : []), ...(s.partition === 'open' || s.partition === 'closed' ? [legacyPartition(s.partition)] : [])], { x: room.width / 2, y: room.depth / 2 }); // 예전 저장의 칸막이는 벽 조각이 된다 settings.notch = undefined; settings.notches = Array.isArray(s.notches) ? sanitizeNotches(s.notches, room.width, room.depth) : s.notch ? [sanitizeNotch(s.notch, room.width, room.depth)] : undefined;
   settings.poly = Array.isArray(s.poly) ? sanitizePoly(s.poly, room.width, room.depth) : undefined;
   if (s.windows.length) { settings.windows = s.windows.map(fitWindow); settings.selectedWindow = s.selectedWindow ?? 0; initWindows(); }
   for (const id of ['rotation', 'floor', 'minute', 'date']) if (s[id] !== undefined) { $(id).value = s[id]; settings[id] = $(id).value || settings[id]; }
@@ -2021,6 +2021,7 @@ function syncWallUI() {
   $('deleteWall').disabled = !w; $('addWall').disabled = $('addDoorWall').disabled = walls.length >= MAX_WALLS;
 }
 const wallHalf = () => ({ x: room.width / 2, y: room.depth / 2 });
+function legacyPartition(door) { return { x: 0, y: 0, rot: 0, len: room.width, thick: .12, doorState: door, doorW: .8 }; }
 const addWallPiece = extra => {
   settings.walls = [...(settings.walls ?? []), sanitizeWall({ len: Math.min(2, room.width / 2), ...extra }, wallHalf())];
   selectedWall = settings.walls.length - 1; render(); $('wallPick').selectedIndex = selectedWall; syncWallUI();
@@ -2035,7 +2036,12 @@ for (const [id, key] of [['wallX', 'x'], ['wallY', 'y'], ['wallLen', 'len'], ['w
 });
 $('deleteWall').onclick = () => { settings.walls = settings.walls.filter((_, j) => j !== $('wallPick').selectedIndex); selectedWall = -1; render(); };
 $('roomShape').onchange = event => { settings.roomShape = event.target.value; if (settings.roomShape === 'free' && !settings.poly) settings.poly = defaultPoly(room.width, room.depth); settings.windows = settings.windows.map(fitWindow); wallOptKey = '\0'; selectWindow(Math.min(settings.selectedWindow, settings.windows.length - 1)); render(); };
-$('partition').onchange = event => { settings.partition = event.target.value; render(); };
+// 칸막이 추가: 방 가운데에 문 달린 벽 조각을 놓는다(끌어 옮기고 각도 칸으로 돌린다).
+if (settings.partition === 'open' || settings.partition === 'closed') { // 예전 저장의 칸막이는 벽 조각이 된다
+  if ((settings.walls?.length ?? 0) < MAX_WALLS) settings.walls = [...(settings.walls ?? []), sanitizeWall(legacyPartition(settings.partition), wallHalf())];
+  settings.partition = 'none'; render();
+}
+$('partition').onchange = event => { const door = event.target.value; event.target.value = 'none'; if (door !== 'none' && (settings.walls?.length ?? 0) < MAX_WALLS) { showTab('room'); addWallPiece(legacyPartition(door)); } };
 try { $('firstRun').hidden = localStorage.getItem('sunlight-intro-seen') === '1'; } catch { $('firstRun').hidden = false; }
 $('dismissIntro').onclick = () => {
   $('firstRun').hidden = true;
