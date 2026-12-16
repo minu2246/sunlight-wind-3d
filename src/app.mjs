@@ -1097,7 +1097,7 @@ function drawRoom(list, sun, floor) {
     ctx.fillStyle = 'rgba(244,184,72,.6)'; ctx.fill(); ctx.restore();
   }
   ctx.restore();
-  drawDoorLight(ctx, xy, openings, toSun);
+  drawDoorLight(ctx, xy, openings, toSun, () => furnitureDay(windows, list, floor));
   // 가구: 윗면에 해가 들면 노랗게(닿는 몫만큼 진하게). 선택한 가구는 주황 테두리.
   // 낮은 가구(러그 등)부터 칠해 위에 놓인 가구가 보이게.
   const poly = pts => { ctx.beginPath(); pts.forEach((p, j) => { const q = xy(p); j ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); }); ctx.closePath(); };
@@ -1940,11 +1940,26 @@ $('photoCompare').addEventListener('toggle', () => { photoLayout.classList.toggl
 // 윤곽 변에 창문이 있으면 윤곽 밖을 바깥 공기로 본다(덩어리 대신 비움). raw = true면 방 나누기용으로 예전처럼 막힌 덩어리를 포함한다.
 function polyOpen() { return settings.roomShape === 'free' && settings.windows.some(w => isEdgeWall(validWall(w.wall))); }
 // 문을 모두 열었을 때와 모두 닫았을 때 바닥(0.25m 격자)에 직사광이 닿는 면적을 비교한다. 열어야만 닿는 곳은 평면도에 연하게 칠하고, 문에서 가장 먼 거리를 글로 알려 준다.
-function drawDoorLight(ctx, xy, openings, toSun) {
+// 하루(10분 간격 샘플) 동안 문을 열어야만 닿는 바닥: 면적, 한 칸이 가장 오래 더 받는 시간, 문에서 가장 먼 거리. 구조·창·날짜가 같으면 다시 계산하지 않는다.
+let doorDayKey = '', doorDayResult = null;
+function doorDay(samples, opened, closed, doors) {
+  const key = JSON.stringify([opened, closed, samples.length, samples[0]?.openings, samples.at(-1)?.openings, room.width, room.depth]);
+  if (key === doorDayKey) return doorDayResult;
+  const C = .25; let area = 0, most = 0, far = 0;
+  for (let x = -room.width / 2 + C / 2; x < room.width / 2; x += C) for (let y = -room.depth / 2 + C / 2; y < room.depth / 2; y += C) {
+    const p = { x, y, z: .05 }; let extra = 0;
+    for (const s of samples) if (sunReaches(p, s.toSun, s.openings, opened) && !sunReaches(p, s.toSun, s.openings, closed)) extra++;
+    if (extra) { area += C * C; most = Math.max(most, extra * 10); far = Math.max(far, Math.min(...doors.map(d => Math.hypot(x - d.x, y - d.y)))); }
+  }
+  doorDayKey = key; return doorDayResult = { area, most, far };
+}
+function drawDoorLight(ctx, xy, openings, toSun, daySamples) {
   const doors = doorsOf(settings.walls, 'none'), out = $('doorLight'); out.hidden = !doors.length;
   if (!doors.length) return;
-  if (!openings.length) { out.textContent = '지금은 방 안에 직사광이 없어 문 열림 효과를 계산하지 않아요.'; return; }
   const set = st => structureParts(false, settings.walls.map(w => w.doorState ? { ...w, doorState: st } : w)), opened = set('open'), closed = set('closed'), C = .25;
+  const day = doorDay(daySamples(), opened, closed, doors), fmt = m => (m >= 60 ? Math.floor(m / 60) + '시간 ' : '') + (m % 60 ? m % 60 + '분' : '');
+  const dayText = day.area ? ' · 하루로 보면 문을 열어야 닿는 곳 ' + day.area.toFixed(1) + '㎡(한 곳이 가장 오래 ' + fmt(day.most).trim() + ' 더, 문에서 최대 ' + day.far.toFixed(1) + 'm)' : ' · 하루로 봐도 문 열림이 빛에 영향 없음';
+  if (!openings.length) { out.textContent = '지금은 방 안에 직사광이 없어요' + dayText + ' · 문 크기 0.9×2.1m'; return; }
   let nOpen = 0, nClosed = 0, far = 0; const gain = [];
   for (let x = -room.width / 2 + C / 2; x < room.width / 2; x += C) for (let y = -room.depth / 2 + C / 2; y < room.depth / 2; y += C) {
     const p = { x, y, z: .05 }, a = sunReaches(p, toSun, openings, opened), b = sunReaches(p, toSun, openings, closed);
@@ -1952,7 +1967,7 @@ function drawDoorLight(ctx, xy, openings, toSun) {
     if (a && !b) { gain.push(p); far = Math.max(far, Math.min(...doors.map(d => Math.hypot(x - d.x, y - d.y)))); }
   }
   const m2 = n => (n * C * C).toFixed(1);
-  out.textContent = '문을 모두 열면 직사광이 닿는 바닥 ' + m2(nOpen) + '㎡, 닫으면 ' + m2(nClosed) + '㎡' + (gain.length ? ' · 문을 열어야 닿는 곳 ' + m2(gain.length) + '㎡(문에서 최대 ' + far.toFixed(1) + 'm)' : ' · 문 열림이 빛에 영향 없음') + ' · 문 크기 0.9×2.1m';
+  out.textContent = '문을 모두 열면 직사광이 닿는 바닥 ' + m2(nOpen) + '㎡, 닫으면 ' + m2(nClosed) + '㎡' + (gain.length ? ' · 문을 열어야 닿는 곳 ' + m2(gain.length) + '㎡(문에서 최대 ' + far.toFixed(1) + 'm)' : ' · 문 열림이 빛에 영향 없음') + dayText + ' · 문 크기 0.9×2.1m';
   ctx.save(); ctx.fillStyle = 'rgba(244,184,72,.28)'; ctx.strokeStyle = 'rgba(214,150,40,.5)'; ctx.lineWidth = 1;
   for (const g of gain) { ctx.beginPath(); [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(([i, j], k) => { const q = xy({ x: g.x + i * C / 2, y: g.y + j * C / 2 }); k ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); }); ctx.closePath(); ctx.fill(); }
   ctx.restore();
