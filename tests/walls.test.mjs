@@ -93,3 +93,21 @@ test('막힌 모서리에 걸린 창문을 찾는다', () => {
   assert.equal(touchesBox([{ x: 3, y: 1 }], boxes), true);     // 동쪽 벽, 막힌 구간
   assert.equal(touchesBox([{ x: 3, y: -1 }], boxes), false);
 });
+
+import { sanitizePoly, defaultPoly, polyBlocks, polyEdges } from '../src/walls.mjs';
+test('자유 윤곽: 꼭짓점은 범위·개수를 맞추고 너무 작으면 기본 모양', () => {
+  assert.deepEqual(sanitizePoly([], 6, 5), defaultPoly(6, 5));
+  assert.deepEqual(sanitizePoly([{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 0, y: .5 }], 6, 5), defaultPoly(6, 5)); // 넓이 1㎡ 미만
+  const p = sanitizePoly([{ x: -9, y: -9 }, { x: 9, y: -9 }, { x: 9, y: 9 }, { x: -9, y: 9 }], 6, 5);
+  assert.deepEqual(p.map(q => [q.x, q.y]), [[-3, -2.5], [3, -2.5], [3, 2.5], [-3, 2.5]]);
+  assert.equal(sanitizePoly(Array.from({ length: 20 }, (_, i) => ({ x: Math.cos(i) * 2, y: Math.sin(i) * 2 })), 6, 5).length <= 12, true);
+});
+test('자유 윤곽: 윤곽 밖만 막고 안쪽은 비운다', () => {
+  const L = defaultPoly(6, 5), blocks = polyBlocks(L, 6, 5, 2.8);
+  const hit = (x, y) => blocks.some(b => x > b.x0 && x < b.x1 && y > b.y0 && y < b.y1);
+  assert.equal(hit(1.6, 1.6), true);   // 북동 빈 곳은 막힘
+  assert.equal(hit(-1.6, 1.6), false); // 북서(방 안)
+  assert.equal(hit(1.6, -1.6), false); // 남동(방 안)
+  assert.equal(polyBlocks([{ x: -3, y: -2.5 }, { x: 3, y: -2.5 }, { x: 3, y: 2.5 }, { x: -3, y: 2.5 }], 6, 5, 2.8).length, 0);
+  assert.equal(polyEdges(L, 2.8).length, 6);
+});

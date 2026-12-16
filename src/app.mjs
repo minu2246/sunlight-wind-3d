@@ -1,6 +1,6 @@
 import { recommendVentilation } from './vent-forecast.mjs';
 import { buildRooms, doorsOf } from './rooms.mjs';
-import { MAX_WALLS, sanitizeWall, sanitizeWalls, wallBoxes, sanitizeNotch, sanitizeNotches, notchBoxes, touchesBox } from './walls.mjs';
+import { MAX_WALLS, sanitizeWall, sanitizeWalls, wallBoxes, sanitizeNotch, sanitizeNotches, notchBoxes, touchesBox, MAX_POLY, defaultPoly, sanitizePoly, polyBlocks, polyBoxes } from './walls.mjs';
 import { floorExposure, setupSunWorkspace } from './sun-workspace.mjs';
 let analysisState;
 const roomHistory = { undo: [], redo: [], before: null };
@@ -1060,7 +1060,7 @@ function drawRoom(list, sun, floor) {
     ctx.font = '11px sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = 'rgba(255,255,255,.75)'; ctx.fillRect(c.x - tw / 2 - 2, c.y - 8, tw + 4, 15);
     ctx.fillStyle = '#2c2a26'; ctx.fillText(label, c.x, c.y + 4);
   });
-  drawWallOverlay(ctx, xy, unit);
+  drawWallOverlay(ctx, xy, unit); drawPolyOverlay(ctx, xy);
   // 가구별 오늘 햇빛 시간(10분 간격)
   const daySamples = settings.furniture.length ? furnitureDay(windows, list, floor) : [];
   $('furnitureList').replaceChildren(...settings.furniture.map((f, i) => {
@@ -1086,11 +1086,12 @@ function drawRoom(list, sun, floor) {
   $('resetFurnitureSize').disabled = !pick || !['w', 'd', 'h'].some(k => pick[k] != null);
   $('addFurniture').disabled = settings.furniture.length >= MAX_FURNITURE;
   lastRoom = { windows, strips, sun, list, floor, parts, shadows, furnitureNow }; drawRoom3d();
-  ctx.strokeStyle = '#173d46'; ctx.lineWidth = 6; ctx.strokeRect(tl.x, tl.y, w, h);
+  if (settings.roomShape !== 'free') { ctx.strokeStyle = '#173d46'; ctx.lineWidth = 6; ctx.strokeRect(tl.x, tl.y, w, h); }
   windows.forEach((win, i) => {
     const a = xy(roomLocal(win, -win.width / 2)), b = xy(roomLocal(win, win.width / 2));
     ctx.strokeStyle = i === settings.selectedWindow ? '#e4783d' : '#8fc3d4'; ctx.lineWidth = 8; ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
   });
+  drawWindowSymbols(ctx, xy, windows);
   ctx.fillStyle = '#385058'; ctx.font = 'bold 11px sans-serif'; ctx.textAlign = 'center';
   for (const [wall, p] of Object.entries({ north: { x: 0, y: room.depth / 2 + .5 }, south: { x: 0, y: -room.depth / 2 - .5 }, east: { x: room.width / 2 + .75, y: 0 }, west: { x: -room.width / 2 - .75, y: 0 } })) {
     const q = xy(p); ctx.fillText(labelBearing(windowBearing(room, wall)), q.x, q.y + 4);
@@ -1127,7 +1128,56 @@ const wallAt = p => {
   }
   return -1;
 };
-let dragWall = null, selectedWall = -1;
+let dragWall = null, selectedWall = -1, dragPoly = null;
+// 창문 유형을 설계도 기호로: 고정창=흰 유리선, 미닫이=겹친 두 짝, 여닫이=경첩에서 열린 두 짝과 쓸리는 호. 차양·발코니는 창 밖으로 점선 판.
+function drawWindowSymbols(ctx, xy, windows) {
+  windows.forEach(win => {
+    const a = roomLocal(win, -win.width / 2), b = roomLocal(win, win.width / 2), L = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+    const u = { x: (b.x - a.x) / L, y: (b.y - a.y) / L }, out = direction(WALLS[win.wall]), inn = { x: -out.x, y: -out.y };
+    const at = (p, du, dn) => ({ x: p.x + u.x * du + inn.x * dn, y: p.y + u.y * du + inn.y * dn });
+    const line = (p, q) => { const s = xy(p), t = xy(q); ctx.beginPath(); ctx.moveTo(s.x, s.y); ctx.lineTo(t.x, t.y); ctx.stroke(); };
+    ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    if (win.awning) {
+      const c = roomLocal(win, 0), aw = win.awning, p1 = at(c, -aw.width / 2, 0), p2 = at(c, aw.width / 2, 0);
+      const corners = [p1, p2, { x: p2.x + out.x * aw.depth, y: p2.y + out.y * aw.depth }, { x: p1.x + out.x * aw.depth, y: p1.y + out.y * aw.depth }];
+      ctx.beginPath(); corners.forEach((p, i) => { const q = xy(p); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); }); ctx.closePath();
+      ctx.fillStyle = 'rgba(185,95,37,.13)'; ctx.fill(); ctx.setLineDash([5, 3]); ctx.strokeStyle = '#b95f25'; ctx.lineWidth = 1.5; ctx.stroke(); ctx.setLineDash([]);
+      const lab = xy({ x: (corners[2].x + corners[3].x) / 2, y: (corners[2].y + corners[3].y) / 2 }); ctx.fillStyle = '#b95f25'; ctx.font = '10px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('발코니·차양', lab.x, lab.y + (out.y > 0.5 ? -3 : out.y < -0.5 ? 11 : 4));
+    }
+    ctx.strokeStyle = '#2b5a6b'; ctx.lineWidth = 1.6;
+    if (win.fixed) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 3; line(a, b); ctx.strokeStyle = '#2b5a6b'; ctx.lineWidth = 1; line(a, b); line(at(a, 0, -.06), at(a, 0, .06)); line(at(b, 0, -.06), at(b, 0, .06)); }
+    else if (win.openingType === 'casement') {
+      const half = L / 2;
+      for (const [hinge, dir] of [[a, 1], [b, -1]]) {
+        line(hinge, at(hinge, 0, half));
+        ctx.globalAlpha = .75; ctx.beginPath(); for (let k = 0; k <= 10; k++) { const t = k / 10 * Math.PI / 2, q = xy(at(hinge, dir * half * Math.cos(t), half * Math.sin(t))); k ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); } ctx.stroke(); ctx.globalAlpha = 1;
+      }
+    } else { line(at(a, 0, .07), at(a, L * .55, .07)); line(at(a, L * .45, .14), at(b, 0, .14)); }
+    ctx.restore();
+  });
+}
+// 자유 윤곽 방: 윤곽선과 꼭짓점(주황 원)·변 가운데 + 점(초록)
+function drawPolyOverlay(ctx, xy) {
+  if (settings.roomShape !== 'free') return;
+  const poly = currentPoly(), pt = p => xy(p);
+  ctx.save(); ctx.beginPath(); poly.forEach((p, i) => { const q = pt(p); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); }); ctx.closePath(); ctx.strokeStyle = '#173d46'; ctx.lineWidth = 3; ctx.stroke();
+  if (poly.length < MAX_POLY) poly.forEach((p, i) => { const n = poly[(i + 1) % poly.length], m = pt({ x: (p.x + n.x) / 2, y: (p.y + n.y) / 2 }); ctx.beginPath(); ctx.arc(m.x, m.y, 7, 0, Math.PI * 2); ctx.fillStyle = '#2f8f83'; ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.stroke(); ctx.beginPath(); ctx.moveTo(m.x - 3.5, m.y); ctx.lineTo(m.x + 3.5, m.y); ctx.moveTo(m.x, m.y - 3.5); ctx.lineTo(m.x, m.y + 3.5); ctx.stroke(); });
+  for (const p of poly) { const q = pt(p); ctx.beginPath(); ctx.arc(q.x, q.y, 6.5, 0, Math.PI * 2); ctx.fillStyle = '#fff'; ctx.fill(); ctx.strokeStyle = '#e4783d'; ctx.lineWidth = 2.5; ctx.stroke(); }
+  ctx.restore();
+}
+function polyHandleAt(p) {
+  if (settings.roomShape !== 'free' || !roomTransform) return null;
+  const poly = currentPoly(), r = 12 / roomTransform.unit, r2 = 10 / roomTransform.unit;
+  const v = poly.findIndex(q => Math.hypot(q.x - p.x, q.y - p.y) <= r); if (v >= 0) return { kind: 'v', index: v };
+  if (poly.length < MAX_POLY) for (let i = 0; i < poly.length; i++) { const q = poly[i], n = poly[(i + 1) % poly.length]; if (Math.hypot((q.x + n.x) / 2 - p.x, (q.y + n.y) / 2 - p.y) <= r2) return { kind: 'm', index: i }; }
+  return null;
+}
+// 꼭짓점 끌기: 0.05m 격자에 맞추고, 다른 꼭짓점과 가로·세로가 12cm 안이면 줄을 맞춰 달라붙게(직각 방을 만들기 쉽게).
+function snapPolyPoint(p, poly, skip) {
+  let x = Math.round(p.x * 20) / 20, y = Math.round(p.y * 20) / 20;
+  poly.forEach((q, j) => { if (j === skip) return; if (Math.abs(q.x - x) <= .12) x = q.x; if (Math.abs(q.y - y) <= .12) y = q.y; });
+  return { x: Math.max(-room.width / 2, Math.min(room.width / 2, x)), y: Math.max(-room.depth / 2, Math.min(room.depth / 2, y)) };
+}
 // 벽 조각 로컬 좌표(u 길이, v 두께 방향)를 방 좌표로. 단위: m.
 const wallWorld = (w, u, v) => { const a = w.rot * Math.PI / 180; return { x: w.x + u * Math.cos(a) + v * Math.sin(a), y: w.y - u * Math.sin(a) + v * Math.cos(a) }; };
 // 설계도처럼: 문은 경첩 쪽에서 열린 문짝과 쓸린 자리(호)를 그리고, 선택한 벽에는 끝 점(길이·각도)과 문 점(문 위치)을 붙인다.
@@ -1166,6 +1216,12 @@ function dragWallEnd(w, kind, p) {
 roomCanvas.addEventListener('pointerdown', event => {
   if (event.button !== 0) return; // 창문·가구 추가·이동은 왼쪽 버튼(터치·펜 포함)만
   if (!roomTransform) return;
+  const ph = polyHandleAt(roomPoint(event));
+  if (ph) {
+    const poly = currentPoly().map(q => ({ ...q }));
+    if (ph.kind === 'm') { const q = poly[ph.index], n = poly[(ph.index + 1) % poly.length]; poly.splice(ph.index + 1, 0, { x: (q.x + n.x) / 2, y: (q.y + n.y) / 2 }); ph.index += 1; }
+    settings.poly = poly; dragPoly = { index: ph.index }; roomCanvas.setPointerCapture(event.pointerId); render(); return;
+  }
   // 가구가 벽에 붙어 있어도 가구를 먼저 잡는다(안 그러면 벽 가까이 누를 때 창문이 생긴다).
   const p = roomPoint(event), fi = furnitureAt(p);
   if (fi >= 0) { const f = settings.furniture[fi]; selectedFurniture = fi; dragFurniture = { index: fi, dx: p.x - f.x, dy: p.y - f.y }; roomCanvas.setPointerCapture(event.pointerId); render(); return; }
@@ -1182,6 +1238,7 @@ roomCanvas.addEventListener('pointerdown', event => {
 });
 roomCanvas.addEventListener('pointermove', event => {
   if (dragFurniture) { const p = roomPoint(event), f = settings.furniture[dragFurniture.index]; Object.assign(f, keepInside({ ...f, x: p.x - dragFurniture.dx, y: p.y - dragFurniture.dy }, room.width, room.depth)); render(); return; }
+  if (dragPoly) { const poly = currentPoly().map(q => ({ ...q })); poly[dragPoly.index] = snapPolyPoint(roomPoint(event), poly, dragPoly.index); settings.poly = poly; render(); return; }
   if (dragWall) {
     const p = roomPoint(event), w = settings.walls[dragWall.index], m = dragWall.mode;
     settings.walls[dragWall.index] = sanitizeWall(m === 'move' ? { ...w, x: p.x - dragWall.dx, y: p.y - dragWall.dy } : m === 'door' ? { ...w, doorPos: (p.x - w.x) * Math.cos(w.rot * Math.PI / 180) - (p.y - w.y) * Math.sin(w.rot * Math.PI / 180) } : dragWallEnd(w, m, p), wallHalf());
@@ -1192,11 +1249,16 @@ roomCanvas.addEventListener('pointermove', event => {
   Object.assign(w, fitWindow({ ...w, wall: hit.wall, offset: hit.offset }));
   selectWindow(dragWindow); render();
 });
-roomCanvas.addEventListener('pointerup', () => { dragWindow = null; dragFurniture = null; dragWall = null; });
+roomCanvas.addEventListener('pointerup', () => { dragWindow = null; dragFurniture = null; dragWall = null; dragPoly = null; });
+roomCanvas.addEventListener('dblclick', event => { // 꼭짓점을 두 번 누르면 지운다(3개까지)
+  const ph = polyHandleAt(roomPoint(event)); if (!ph || ph.kind !== 'v' || currentPoly().length <= 3) return;
+  settings.poly = currentPoly().filter((_, i) => i !== ph.index); render();
+});
 // 방 크기 바꾸기: 창문은 벽 안으로 다시 맞추고, 가구는 방 안으로 끌어온다. 외벽 클릭으로 놓은 방(창 벽 = 남쪽 벽)은 창 벽이 외벽에 붙어 있도록 중심을 옮긴다.
 for (const id of ['roomWidth', 'roomDepth']) $(id).addEventListener('change', () => {
-  const oldDepth = room.depth;
+  const oldDepth = room.depth, oldWidth = room.width;
   settings[id] = $(id).value; applyRoomSize();
+  if (settings.poly) settings.poly = sanitizePoly(settings.poly.map(p => ({ x: p.x * room.width / oldWidth, y: p.y * room.depth / oldDepth })), room.width, room.depth); // 방 크기에 맞춰 윤곽도 늘이고 줄인다
   if (roomAnchor) roomAnchor = add(roomAnchor, scale(direction(windowBearing(room, 'south')), -(room.depth - oldDepth) / 2));
   settings.windows = settings.windows.map(fitWindow); selectWindow(Math.min(settings.selectedWindow, settings.windows.length - 1));
   settings.furniture = settings.furniture.map(f => keepInside(f, room.width, room.depth));
@@ -1502,6 +1564,7 @@ async function restoreShare(code = new URLSearchParams(location.hash.slice(1)).g
   settings.roomWidth = s.roomWidth; settings.roomDepth = s.roomDepth; applyRoomSize(); // 창문 맞춤보다 먼저
   settings.furniture = s.furniture.map(f => keepInside(f, room.width, room.depth)); selectedFurniture = -1;
   settings.floorHeight = s.floorHeight ?? 2.8; settings.ceilingHeight = s.ceilingHeight; settings.roomShape = s.roomShape; settings.partition = s.partition; settings.walls = sanitizeWalls(s.walls, { x: room.width / 2, y: room.depth / 2 }); settings.notch = undefined; settings.notches = Array.isArray(s.notches) ? sanitizeNotches(s.notches, room.width, room.depth) : s.notch ? [sanitizeNotch(s.notch, room.width, room.depth)] : undefined;
+  settings.poly = Array.isArray(s.poly) ? sanitizePoly(s.poly, room.width, room.depth) : undefined;
   if (s.windows.length) { settings.windows = s.windows.map(fitWindow); settings.selectedWindow = s.selectedWindow ?? 0; initWindows(); }
   for (const id of ['rotation', 'floor', 'minute', 'date']) if (s[id] !== undefined) { $(id).value = s[id]; settings[id] = $(id).value || settings[id]; }
   $('placeQuery').value = state.place.name; searchResults = [state.place];
@@ -1542,7 +1605,8 @@ function updateAnalysis(next) {
   if ($('partition')) $('partition').value = settings.partition ?? 'none';
   syncWallUI(); syncNotchUI(); syncRoomsInfo();
   if ($('windowReveal') && document.activeElement !== $('windowReveal')) $('windowReveal').value = selected.reveal ?? 0;
-  if ($('openingType')) $('openingType').value = selected.openingType ?? 'sliding';
+  if ($('openingType')) $('openingType').value = selected.fixed ? 'fixed' : selected.openingType ?? 'sliding';
+  $('openPct').disabled = selected.fixed === true; // 고정창은 열리지 않는다
   if ($('ceilingHeight') && document.activeElement !== $('ceilingHeight')) $('ceilingHeight').value = ROOM_HEIGHT;
   const boxes = settings.furniture.map(furnitureBox);
   const overlaps = boxes.some((a,i) => boxes.slice(i + 1).some(b => Math.min(a.x1,b.x1)-Math.max(a.x0,b.x0) > .03 && Math.min(a.y1,b.y1)-Math.max(a.y0,b.y0) > .03));
@@ -1607,7 +1671,7 @@ $('getVent').onclick = async () => {
     const layout = currentRooms();
     const windows = analysisState.all.map((w, i) => ({ ...w, bearing: windowBearing(room, w.wall),
       name: (w.name || '창문 ' + (i + 1)) + ' · ' + facing(w), pos: roomLocal(w, 0), room: layout.windowRoom(roomLocal(w, 0)),
-      width: w.width * (w.openRatio ?? 1) }))
+      width: w.width * Math.min(w.openRatio ?? 1, w.openingType === 'casement' ? 1 : .5) })) // 미닫이는 창의 절반만 열린다
       .filter(w => !w.fixed && w.width > 0);
     // 들이는 창과 내보내는 창은 같은 방이거나 열린 문으로 이어진 방에 있어야 맞통풍 경로가 된다(닫힌 문 뒤는 제외).
     const { missing, best } = recommendVentilation(data.hours, windows, { now, goal, connected: (a, b) => layout.connected(a.room, b.room) });
@@ -1752,7 +1816,7 @@ $('ceilingHeight').onchange = event => {
   selectWindow(settings.selectedWindow);
   render();
 };
-$('openingType').onchange = event => { current().openingType = event.target.value; render(); };
+$('openingType').onchange = event => { const v = event.target.value; current().fixed = v === 'fixed'; if (v !== 'fixed') current().openingType = v; render(); };
 $('alignFurniture').onclick = () => {
   const item = settings.furniture[selectedFurniture];
   if (!item) return;
@@ -1763,7 +1827,7 @@ $('alignFurniture').onclick = () => {
   render();
 };
 const captureRoom = () => JSON.stringify({ roomWidth: settings.roomWidth, roomDepth: settings.roomDepth,
-  floorHeight: settings.floorHeight, ceilingHeight: settings.ceilingHeight, roomShape: settings.roomShape, partition: settings.partition, notches: settings.notches, walls: settings.walls ?? [], windows: settings.windows,
+  floorHeight: settings.floorHeight, ceilingHeight: settings.ceilingHeight, roomShape: settings.roomShape, partition: settings.partition, notches: settings.notches, poly: settings.poly, walls: settings.walls ?? [], windows: settings.windows,
   furniture: settings.furniture, selectedWindow: settings.selectedWindow, anchor: roomAnchor });
 const syncHistory = () => { $('undoRoom').disabled = !roomHistory.undo.length; $('redoRoom').disabled = !roomHistory.redo.length; };
 function beginRoomEdit(event) {
@@ -1810,6 +1874,7 @@ function structureParts() {
   const box = (x0,x1,y0,y1,z0,top,color='#9d9a8e') => ({x0,x1,y0,y1,z0,h:top,cx:0,cy:0,rot:0,color});
   const parts = [];
   if (settings.roomShape === 'l') parts.push(...notchBoxes(currentNotches(), room.width, room.depth, h));
+  if (settings.roomShape === 'free') parts.push(...polyBoxes(currentPoly(), room.width, room.depth, h));
   parts.push(...wallBoxes(settings.walls, h));
   if (settings.partition === 'open' || settings.partition === 'closed') {
     parts.push(box(-w,-.4,-.06,.06,0,h), box(.4,w,-.06,.06,0,h), box(-.4,.4,-.06,.06,2.05,h));
@@ -1818,12 +1883,13 @@ function structureParts() {
   return parts;
 }
 // 막힌 모서리 목록. 값이 없으면 예전 저장(모서리 하나)을 쓰고, 그것도 없으면 북동 모서리 하나.
+function currentPoly() { return settings.poly?.length >= 3 ? settings.poly : defaultPoly(room.width, room.depth); }
 function currentNotches() { return settings.notches ?? (settings.notch ? [settings.notch] : [{}]); }
 function notchRows() { return [...document.querySelectorAll('.notch-row')]; }
 function syncNotchUI() {
-  const on = settings.roomShape === 'l', list = sanitizeNotches(currentNotches(), room.width, room.depth);
-  $('notchBox').hidden = !on;
-  if (!on) return;
+  const free = settings.roomShape === 'free', on = settings.roomShape === 'l', list = sanitizeNotches(currentNotches(), room.width, room.depth);
+  $('notchBox').hidden = !on; $('polyHint').hidden = !free;
+  if (!on && !free) { $('notchWarn').textContent = ''; return; }
   for (const row of notchRows()) {
     const n = list.find(x => x.corner === row.dataset.corner), base = sanitizeNotch({ corner: row.dataset.corner }, room.width, room.depth);
     row.querySelector('.notch-on').checked = !!n;
@@ -1832,9 +1898,9 @@ function syncNotchUI() {
       if (document.activeElement !== input) input.value = (n ?? base)[key];
     }
   }
-  const boxes = notchBoxes(list, room.width, room.depth, 0), stuck = settings.windows.map(fitWindow)
+  const boxes = free ? polyBlocks(currentPoly(), room.width, room.depth, 0) : notchBoxes(list, room.width, room.depth, 0), stuck = settings.windows.map(fitWindow)
     .filter(w => [-w.width / 2, 0, w.width / 2].filter(t => touchesBox([roomLocal(w, t)], boxes)).length >= 2).length; // 끝점 하나만 모서리 끝에 닿은 창은 제외
-  $('notchWarn').textContent = stuck ? '막힌 모서리에 걸린 창문 ' + stuck + '개: 그 창으로는 햇빛이 들지 않아요. 창문을 옮기거나 모서리를 줄이세요.' : '';
+  $('notchWarn').textContent = stuck ? '막힌 곳에 걸린 창문 ' + stuck + '개: 그 창으로는 햇빛이 들지 않아요. 창문을 옮기거나 막힌 부분을 줄이세요.' : '';
 }
 for (const row of notchRows()) row.addEventListener('input', () => {
   settings.notches = notchRows().filter(r => r.querySelector('.notch-on').checked).map(r => ({ corner: r.dataset.corner, w: r.querySelector('.notch-w').value, d: r.querySelector('.notch-d').value }));
@@ -1872,7 +1938,7 @@ for (const [id, key] of [['wallX', 'x'], ['wallY', 'y'], ['wallLen', 'len'], ['w
   settings.walls[i] = sanitizeWall({ ...w, [key]: $(id).value }, wallHalf()); render();
 });
 $('deleteWall').onclick = () => { settings.walls = settings.walls.filter((_, j) => j !== $('wallPick').selectedIndex); selectedWall = -1; render(); };
-$('roomShape').onchange = event => { settings.roomShape = event.target.value; render(); };
+$('roomShape').onchange = event => { settings.roomShape = event.target.value; if (settings.roomShape === 'free' && !settings.poly) settings.poly = defaultPoly(room.width, room.depth); render(); };
 $('partition').onchange = event => { settings.partition = event.target.value; render(); };
 try { $('firstRun').hidden = localStorage.getItem('sunlight-intro-seen') === '1'; } catch { $('firstRun').hidden = false; }
 $('dismissIntro').onclick = () => {
