@@ -12,7 +12,7 @@ export function sanitizeWall(w, half = { x: 6, y: 6 }) {
     thick: r2(num(w?.thick, .05, .5, .12)), rot: Math.round(num(w?.rot, -180, 180, 0)) };
   if (DOOR_STATES.includes(w?.doorState) && out.len >= .6) {
     out.doorState = w.doorState;
-    out.doorW = r2(num(w.doorW, .5, Math.min(1.5, out.len - .1), Math.min(.9, out.len - .1)));
+    out.doorW = r2(Math.min(DOOR_WIDTH, out.len - .1)); // 문 폭은 평균 문 크기로 고정
     const room = (out.len - out.doorW) / 2;
     out.doorPos = r2(num(w.doorPos, -room, room, 0));
   }
@@ -20,7 +20,8 @@ export function sanitizeWall(w, half = { x: 6, y: 6 }) {
 }
 export const sanitizeWalls = (list, half) => Array.isArray(list) ? list.slice(0, MAX_WALLS).map(w => sanitizeWall(w, half)) : [];
 
-const WALL_COLOR = '#9d9a8e', DOOR_HEIGHT = 2.05;
+export const DOOR_WIDTH = .9, DOOR_HEIGHT = 2.1; // 평균 문 크기(폭 0.9m × 높이 2.1m)
+const WALL_COLOR = '#9d9a8e';
 export const wallBoxes = (walls, height) => (walls ?? []).flatMap(w => {
   const make = (u0, u1, v, z0, h, color = WALL_COLOR) => ({ x0: u0, x1: u1, y0: -v, y1: v, z0, h, cx: w.x, cy: w.y, rot: w.rot, color });
   if (!w.doorState) return [make(-w.len / 2, w.len / 2, w.thick / 2, 0, height)];

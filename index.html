@@ -3,7 +3,7 @@
 <head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>햇빛과 바람 3D 미리보기</title><link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin><link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css"><link rel="stylesheet" href="./style.css" /><link rel="stylesheet" href="https://unpkg.com/maplibre-gl@6.22.0/dist/maplibre-gl.css" /></head>
 <body>
   <header><div><span class="brand"><svg class="brand-mark" viewBox="0 0 48 48" aria-hidden="true"><circle cx="20" cy="20" r="9" fill="#f5a53a"/><g stroke="#f5a53a" stroke-width="2.6" stroke-linecap="round"><path d="M20 4v4M20 32v4M4 20h4M32 20h4M8.7 8.7l2.8 2.8M28.5 28.5l2.8 2.8M8.7 31.3l2.8-2.8M28.5 11.5l2.8-2.8"/></g><g fill="none" stroke="#2f7fa8" stroke-width="2.6" stroke-linecap="round"><path d="M14 38h22a5 5 0 1 0-5-5"/><path d="M8 44h18"/></g></svg>햇빛과 바람</span><h1>창문에서 보이는 주변 건물을 확인하세요</h1><p>주소를 검색하고 내 창문을 놓으면, 하루 동안 드는 햇빛과 창으로 드는 바람을 보여 줍니다.</p>
-<details class="howto guide"><summary>사용법 보기</summary><ol><li><b>01</b>에서 주소나 장소를 검색하고 <b>내 건물</b>을 고릅니다.</li><li><b>02 지도</b>에서 내 건물 외벽을 누르면 그 자리에 창문이 놓이고 층수도 맞춰집니다.</li><li><b>03 방 안 3D</b>에서 방 크기·가구·창문을 정리합니다.</li><li>화면 아래 <b>날짜·시간</b>을 움직이며 <b>04 햇빛</b>과 <b>05 바람</b>을 봅니다.</li></ol></details></div><div class="header-side"><label class="mode-switch">보기 <select id="analysisMode" aria-label="분석 레이어"><option value="both">함께 보기</option><option value="sun">햇빛</option><option value="wind">바람</option></select></label><span class="badge">초기 실험 버전</span></div></header>
+<details class="howto guide"><summary>사용법 보기</summary><ol><li><b>01</b>에서 주소나 장소를 검색하고 <b>내 건물</b>을 고릅니다.</li><li><b>02 지역 3D 지도</b>에서 내 건물 외벽을 누르면 그 자리에 창문이 놓이고 층수도 맞춰집니다. 건물 위치 확인 지도는 방만 옮겨요.</li><li><b>03 방 안 3D</b>에서 방 크기·가구·창문을 정리합니다.</li><li>화면 아래 <b>날짜·시간</b>을 움직이며 <b>04 햇빛</b>과 <b>05 바람</b>을 봅니다.</li></ol></details></div><div class="header-side"><label class="mode-switch">보기 <select id="analysisMode" aria-label="분석 레이어"><option value="both">함께 보기</option><option value="sun">햇빛</option><option value="wind">바람</option></select></label><span class="badge">초기 실험 버전</span></div></header>
   <aside id="firstRun" class="panel" hidden><strong>처음이라면</strong><p>주소 검색 → 지도에서 내 건물과 외벽 선택 → 방에서 창문 배치 → 시간 막대로 햇빛 확인</p><button type="button" id="dismissIntro">안내 닫기</button></aside><main>
     <section class="panel controls" aria-label="집 위치 설정">
       <h2>01 · 위치 설정</h2>
@@ -26,7 +26,7 @@
         <label>층수 <output id="floorText">3층</output><input id="floor" type="range" min="1" max="20" value="3" /></label>
       </div>
       
-      <p class="hint">창문은 02 지도에서 외벽을 누르거나 03에서 정해요.</p>
+      <p class="hint">창문은 02 지역 3D 지도에서 외벽을 누르거나 03에서 정해요. 위치 확인 지도는 방만 옮겨요.</p>
       <div class="share-row"><button id="shareLink" type="button">공유 링크 복사</button><button id="reset" type="button">설정 초기화</button></div>
       <p id="shareStatus" class="hint" role="status"></p>
     </section>
@@ -49,6 +49,7 @@
 <span class="view-group"><button type="button" id="undoRoom" disabled>실행 취소</button><button type="button" id="redoRoom" disabled>다시 실행</button></span>
 <label class="switch"><input type="checkbox" id="showRoomWind" checked><span>바람 줄기</span></label>
 <span class="view-group"><button id="room3dMode" type="button">위에서 보기</button><button id="aimWindow" type="button">선택한 창문 보기</button><button type="button" id="roomFullscreen">전체 화면</button></span>
+<button id="deleteWindow" type="button" class="danger" title="선택한 창문 삭제">선택한 창문 삭제</button>
 </div></div>
 <div class="room-views"><canvas id="room" aria-label="방 평면도와 바닥에 드는 햇빛"></canvas><div class="room3d-stage"><div class="room3d-wrap"><canvas id="room3d" tabindex="0" aria-label="방 안에서 본 창밖 건물과 들어오는 햇빛 3D"></canvas><canvas id="room3dWind" aria-hidden="true"></canvas></div><aside class="room-side"><details id="roomOverlay" class="room-overlay" open><summary title="눌러서 미니맵 끄기·켜기">미니맵</summary><canvas id="miniMap" aria-label="북쪽이 위인 미니맵: 내 건물, 방, 창문 위치와 바깥 방향"></canvas><span class="north">N↑</span></details><div id="miniCard" class="mini-card" role="status"></div></aside></div></div><details class="photo-compare" id="photoCompare"><summary>실제 창밖 사진과 비교</summary><label>비교할 사진 <input id="windowPhoto" type="file" accept="image/*"></label><img id="windowPhotoPreview" alt="선택한 실제 창밖 사진" hidden><p id="windowPhotoStatus" role="status"></p></details><p id="roomText" class="caption" role="status"></p><p class="caption">노랑 = 직사광 · 푸른빛 = 하늘빛 · 벽을 누르면 창문 추가, 가구는 끌어서 옮겨요.</p>
 <div class="inspector window-tools room-tools">
@@ -78,7 +79,7 @@
 <label>창 위 간격 (m)<input id="awnGap" type="number" min="0" max="1.5" step="0.05" disabled /></label>
 <label>판 두께 (m)<input id="awnThick" type="number" min="0.03" max="0.6" step="0.01" disabled /></label>
 </div></details>
-<div class="panel-foot"><div class="direction-card compact"><span>바깥 방향</span><strong id="bearing">남쪽 약 180°</strong><p id="confirmation">지도에서 선택한 건물과 주황색 화살표 방향을 확인하세요.</p></div><button id="deleteWindow" type="button" class="danger">선택한 창문 삭제</button></div>
+<div class="panel-foot"><div class="direction-card compact"><span>바깥 방향</span><strong id="bearing">남쪽 약 180°</strong><p id="confirmation">지도에서 선택한 건물과 주황색 화살표 방향을 확인하세요.</p></div></div>
 </div>
 <div class="tab-panel" id="panelRoom" role="tabpanel" aria-labelledby="tabRoom" aria-label="방 구조 설정" hidden>
 <div class="field-grid">
@@ -89,7 +90,7 @@
 </div>
 <div class="field-grid">
 <label>윤곽<select id="roomShape"><option value="rectangle">직사각형</option><option value="l">꺾인 모양(모서리 막기)</option><option value="free">자유 윤곽(꼭짓점 끌기)</option></select></label>
-<label>내부 칸막이<select id="partition"><option value="none">없음</option><option value="closed">문 닫힘</option><option value="open">문 열림</option></select></label>
+<label>칸막이 추가<select id="partition"><option value="none">고르기</option><option value="closed">문 닫힘</option><option value="open">문 열림</option></select></label>
 </div>
 <span id="notchBox" class="notch-box" hidden>
 <strong class="tools-title">막을 모서리 (가로·세로 m)</strong>
@@ -112,10 +113,11 @@
 <label>각도 (°)<input id="wallRot" type="number" min="-180" max="180" step="5" disabled /></label>
 <label>문<select id="wallDoor" disabled><option value="none">없음</option><option value="open">열림</option><option value="closed">닫힘</option></select></label>
 <label>문 위치 (m)<input id="wallDoorPos" type="number" step="0.1" disabled /></label>
-<label>문 폭 (m)<input id="wallDoorW" type="number" min="0.5" max="1.5" step="0.05" disabled /></label>
+
 </div>
 </div>
 <p id="roomsInfo" class="hint" role="status"></p>
+<p id="doorLight" class="hint" role="status" hidden></p>
 </details>
 </div>
 <div class="tab-panel" id="panelFurniture" role="tabpanel" aria-labelledby="tabFurniture" aria-label="가구 설정" hidden>

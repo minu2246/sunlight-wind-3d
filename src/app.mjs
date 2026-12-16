@@ -1,6 +1,6 @@
 import { recommendVentilation } from './vent-forecast.mjs';
 import { buildRooms, doorsOf } from './rooms.mjs';
-import { MAX_WALLS, sanitizeWall, sanitizeWalls, wallBoxes, sanitizeNotch, sanitizeNotches, notchBoxes, touchesBox, MAX_POLY, defaultPoly, sanitizePoly, polyBlocks, polyBoxes } from './walls.mjs';
+import { MAX_WALLS, DOOR_HEIGHT, sanitizeWall, sanitizeWalls, wallBoxes, sanitizeNotch, sanitizeNotches, notchBoxes, touchesBox, MAX_POLY, defaultPoly, sanitizePoly, polyBlocks, polyBoxes } from './walls.mjs';
 import { floorExposure, setupSunWorkspace } from './sun-workspace.mjs';
 let analysisState;
 const roomHistory = { undo: [], redo: [], before: null };
@@ -198,32 +198,32 @@ $('homeBuilding').addEventListener('change', event => { homeId = event.target.va
 // 선택 건물의 클릭한 외벽에 창문을 두고, 방을 그 벽 안쪽에 붙인다(창문 = 방의 '남쪽' 벽, 회전으로 방향 맞춤).
 // ray(3D 지도 클릭 광선)가 있으면 광선이 처음 닿는 벽과 높이(→ 층수)를 쓰고, 없으면(2D 평면도) 클릭점과 가장 가까운 벽.
 // 방(폭 room.width)은 그 벽 구간 안에 들어오게 밀어 넣고, 창은 클릭한 자리에 남도록 창 위치(offset)로 보정한다.
-function placeWindowAt(point, ray) {
+function placeWindowAt(point, ray, moveOnly = false) { // moveOnly(2D 지도): 방만 외벽 안쪽으로 옮기고 창문·층은 그대로
   const home = importedBuildings?.find(building => building.id === homeId);
   if (!home) return;
   const base = terrain ? terrain.ground + (home.base || 0) : ray?.ground.z ?? 0; // 해발 m(home.base는 주소 지반고 기준 차이)
   const anchor = (ray && home.height != null && wallHit(home.footprint, base, home.height, ray.camera, ray.ground)) || wallAnchor(home.footprint, point);
   if (!anchor) return;
-  settings.wall = 'south'; $('wall').value = 'south';
+  if (!moveOnly) { settings.wall = 'south'; $('wall').value = 'south'; }
   settings.rotation = Math.round(((anchor.bearing - 180 + 540) % 360) - 180); $('rotation').value = settings.rotation;
   const length = Math.hypot(anchor.b.x - anchor.a.x, anchor.b.y - anchor.a.y), e = { x: (anchor.b.x - anchor.a.x) / length, y: (anchor.b.y - anchor.a.y) / length };
   const along = (anchor.point.x - anchor.a.x) * e.x + (anchor.point.y - anchor.a.y) * e.y;
   const centerAlong = length >= room.width ? Math.max(room.width / 2, Math.min(length - room.width / 2, along)) : length / 2;
   const wallCenter = add(anchor.a, scale(e, centerAlong)), ex = rotate({ x: 1, y: 0 }, settings.rotation);
-  current().offset = (anchor.point.x - wallCenter.x) * ex.x + (anchor.point.y - wallCenter.y) * ex.y; storeSelected();
+  if (!moveOnly) { current().offset = (anchor.point.x - wallCenter.x) * ex.x + (anchor.point.y - wallCenter.y) * ex.y; storeSelected(); }
   roomAnchor = add(wallCenter, scale(direction(anchor.bearing), -room.depth / 2));
   let floorNote = '';
-  if (anchor.z != null && home.height != null) {
+  if (!moveOnly && anchor.z != null && home.height != null) {
     const floor = Math.max(1, Math.min(Number($('floor').max), Math.floor((anchor.z - base) / sanitizeFloorHeight(settings.floorHeight)) + 1));
     settings.floor = String(floor); $('floor').value = floor; floorNote = ` · 클릭한 높이 약 ${Math.round(anchor.z - base)}m → ${floor}층`;
   }
-  $('dataStatus').textContent = `${home.name} 외벽에 창문을 배치했습니다 · 바깥 방향 ${labelBearing(anchor.bearing)}${floorNote}. 다른 외벽을 클릭하면 옮겨집니다.`;
+  $('dataStatus').textContent = moveOnly ? `${home.name} 외벽 안쪽으로 방을 옮겼습니다(바깥 방향 ${labelBearing(anchor.bearing)}). 창문은 그대로예요.` : `${home.name} 외벽에 창문을 배치했습니다 · 바깥 방향 ${labelBearing(anchor.bearing)}${floorNote}. 다른 외벽을 클릭하면 옮겨집니다.`;
   render();
 }
 $('map').addEventListener('click', event => {
   if (!mapTransform || !importedBuildings) return;
   const { unit, width, height, center } = mapTransform;
-  placeWindowAt({ x: center.x + (event.offsetX - width / 2) / unit, y: center.y - (event.offsetY - height / 2) / unit });
+  placeWindowAt({ x: center.x + (event.offsetX - width / 2) / unit, y: center.y - (event.offsetY - height / 2) / unit }, undefined, true);
 });
 function pickEditBuilding(id) {
   editId = id; const b = importedBuildings.find(building => building.id === id);
@@ -540,7 +540,7 @@ function litStrips(windows, list, sun, floor) {
 let ROOM_HEIGHT = 2.8; // 층고. render()가 설정에서 맞춘다
 // 3D 방 카메라. inside: 방 안 눈높이(1.5m)에서 둘러보기 — 창문 구멍으로 실제 주변 건물이 보인다. 아니면 방 밖 위에서 내려다보는 인형집 단면.
 const roomCam = { inside: true, yaw: 200, pitch: 40, dist: 12, pos: null, look: 0, lookPitch: 5 };
-let lastRoom = null, room3dCamera = null;
+let lastRoom = null, room3dCamera = null, doorDayKey = '', doorDayResult = null; // doorDay* : 하루 문 열림 계산 캐시(첫 그리기 전에 선언돼 있어야 한다)
 function aimInside() {
   const w = fitWindow(current()), c = roomLocal(w, 0), n = outDir(w.wall);
   const back = Math.min(2.5, (isEdgeWall(w.wall) ? Math.min(room.width, room.depth) : w.wall === 'north' || w.wall === 'south' ? room.depth : room.width) - .4);
@@ -796,6 +796,13 @@ function drawRoom3d() {
         if (ends.length === 2) { const g = ctx.createLinearGradient(ends[0].x, ends[0].y, ends[1].x, ends[1].y); g.addColorStop(0, shade(b.color, kk)); g.addColorStop(1, shade(b.color, kk * .78)); ctx.fillStyle = g; }
         else ctx.fillStyle = shade(b.color, face.n.z < 0 ? kk * .6 : kk);
         ctx.fill();
+        if (face.side && i >= settings.furniture.length && strips.length) { // 벽 조각·윤곽 변 벽·칸막이 옆면: 창을 지난 햇빛 자국(해 쪽을 보는 면만)
+          const nl = Math.hypot(face.n.x, face.n.y) || 1, nn = { x: face.n.x / nl, y: face.n.y / nl, z: 0 }, dn = dot3(light, nn), cosI = -dn;
+          if (cosI > .02) {
+            const hits = strips.map(st => quad(st.win, st.a, st.b).map(P => { const t = ((face.c.x - P.x) * nn.x + (face.c.y - P.y) * nn.y) / dn; return t > 0 ? { x: P.x + light.x * t, y: P.y + light.y * t, z: P.z + light.z * t } : null; })).filter(q => q.every(Boolean));
+            if (hits.length) { ctx.save(); if (path(face.pts) !== false) { ctx.clip(); ctx.beginPath(); for (const q of hits) path(q, false); ctx.fillStyle = `rgba(255,196,80,${(.3 + .6 * cosI).toFixed(2)})`; ctx.fill(); } ctx.restore(); }
+          }
+        }
         if (face.top && b.main && furnitureNow[i] > 0) { ctx.fillStyle = `rgba(255,196,80,${(.3 + .55 * furnitureNow[i]).toFixed(2)})`; ctx.fill(); }
         if (i === selectedFurniture) { ctx.strokeStyle = '#e4783d'; ctx.lineWidth = 1.6; ctx.stroke(); }
         else if (face.top) { ctx.strokeStyle = 'rgba(255,250,240,.35)'; ctx.lineWidth = .9; ctx.stroke(); } // 윗면 모서리에 빛이 맺힌 느낌(각진 상자 느낌 줄이기)
@@ -1097,6 +1104,7 @@ function drawRoom(list, sun, floor) {
     ctx.fillStyle = 'rgba(244,184,72,.6)'; ctx.fill(); ctx.restore();
   }
   ctx.restore();
+  drawDoorLight(ctx, xy, openings, toSun, () => furnitureDay(windows, list, floor));
   // 가구: 윗면에 해가 들면 노랗게(닿는 몫만큼 진하게). 선택한 가구는 주황 테두리.
   // 낮은 가구(러그 등)부터 칠해 위에 놓인 가구가 보이게.
   const poly = pts => { ctx.beginPath(); pts.forEach((p, j) => { const q = xy(p); j ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); }); ctx.closePath(); };
@@ -1630,7 +1638,7 @@ async function restoreShare(code = new URLSearchParams(location.hash.slice(1)).g
   const s = state.settings;
   settings.roomWidth = s.roomWidth; settings.roomDepth = s.roomDepth; applyRoomSize(); // 창문 맞춤보다 먼저
   settings.furniture = s.furniture.map(f => keepInside(f, room.width, room.depth)); selectedFurniture = -1;
-  settings.floorHeight = s.floorHeight ?? 2.8; settings.ceilingHeight = s.ceilingHeight; settings.roomShape = s.roomShape; settings.partition = s.partition; settings.walls = sanitizeWalls(s.walls, { x: room.width / 2, y: room.depth / 2 }); settings.notch = undefined; settings.notches = Array.isArray(s.notches) ? sanitizeNotches(s.notches, room.width, room.depth) : s.notch ? [sanitizeNotch(s.notch, room.width, room.depth)] : undefined;
+  settings.floorHeight = s.floorHeight ?? 2.8; settings.ceilingHeight = s.ceilingHeight; settings.roomShape = s.roomShape; settings.partition = 'none'; settings.walls = sanitizeWalls([...(Array.isArray(s.walls) ? s.walls : []), ...(s.partition === 'open' || s.partition === 'closed' ? [legacyPartition(s.partition)] : [])], { x: room.width / 2, y: room.depth / 2 }); // 예전 저장의 칸막이는 벽 조각이 된다 settings.notch = undefined; settings.notches = Array.isArray(s.notches) ? sanitizeNotches(s.notches, room.width, room.depth) : s.notch ? [sanitizeNotch(s.notch, room.width, room.depth)] : undefined;
   settings.poly = Array.isArray(s.poly) ? sanitizePoly(s.poly, room.width, room.depth) : undefined;
   if (s.windows.length) { settings.windows = s.windows.map(fitWindow); settings.selectedWindow = s.selectedWindow ?? 0; initWindows(); }
   for (const id of ['rotation', 'floor', 'minute', 'date']) if (s[id] !== undefined) { $(id).value = s[id]; settings[id] = $(id).value || settings[id]; }
@@ -1938,7 +1946,39 @@ $('photoCompare').addEventListener('toggle', () => { photoLayout.classList.toggl
 
 // 윤곽 변에 창문이 있으면 윤곽 밖을 바깥 공기로 본다(덩어리 대신 비움). raw = true면 방 나누기용으로 예전처럼 막힌 덩어리를 포함한다.
 function polyOpen() { return settings.roomShape === 'free' && settings.windows.some(w => isEdgeWall(validWall(w.wall))); }
-function structureParts(raw = false) {
+// 문을 모두 열었을 때와 모두 닫았을 때 바닥(0.25m 격자)에 직사광이 닿는 면적을 비교한다. 열어야만 닿는 곳은 평면도에 연하게 칠하고, 문에서 가장 먼 거리를 글로 알려 준다.
+// 하루(10분 간격 샘플) 동안 문을 열어야만 닿는 바닥: 면적, 한 칸이 가장 오래 더 받는 시간, 문에서 가장 먼 거리. 구조·창·날짜가 같으면 다시 계산하지 않는다.
+function doorDay(samples, opened, closed, doors) {
+  const key = JSON.stringify([opened, closed, samples.length, samples[0]?.openings, samples.at(-1)?.openings, room.width, room.depth]);
+  if (key === doorDayKey) return doorDayResult;
+  const C = .25; let area = 0, most = 0, far = 0;
+  for (let x = -room.width / 2 + C / 2; x < room.width / 2; x += C) for (let y = -room.depth / 2 + C / 2; y < room.depth / 2; y += C) {
+    const p = { x, y, z: .05 }; let extra = 0;
+    for (const s of samples) if (sunReaches(p, s.toSun, s.openings, opened) && !sunReaches(p, s.toSun, s.openings, closed)) extra++;
+    if (extra) { area += C * C; most = Math.max(most, extra * 10); far = Math.max(far, Math.min(...doors.map(d => Math.hypot(x - d.x, y - d.y)))); }
+  }
+  doorDayKey = key; return doorDayResult = { area, most, far };
+}
+function drawDoorLight(ctx, xy, openings, toSun, daySamples) {
+  const doors = doorsOf(settings.walls, 'none'), out = $('doorLight'); out.hidden = !doors.length;
+  if (!doors.length) return;
+  const set = st => structureParts(false, settings.walls.map(w => w.doorState ? { ...w, doorState: st } : w)), opened = set('open'), closed = set('closed'), C = .25;
+  const day = doorDay(daySamples(), opened, closed, doors), fmt = m => (m >= 60 ? Math.floor(m / 60) + '시간 ' : '') + (m % 60 ? m % 60 + '분' : '');
+  const dayText = day.area ? ' · 하루로 보면 문을 열어야 닿는 곳 ' + day.area.toFixed(1) + '㎡(한 곳이 가장 오래 ' + fmt(day.most).trim() + ' 더, 문에서 최대 ' + day.far.toFixed(1) + 'm)' : ' · 하루로 봐도 문 열림이 빛에 영향 없음';
+  if (!openings.length) { out.textContent = '지금은 방 안에 직사광이 없어요' + dayText + ' · 문 크기 0.9×2.1m'; return; }
+  let nOpen = 0, nClosed = 0, far = 0; const gain = [];
+  for (let x = -room.width / 2 + C / 2; x < room.width / 2; x += C) for (let y = -room.depth / 2 + C / 2; y < room.depth / 2; y += C) {
+    const p = { x, y, z: .05 }, a = sunReaches(p, toSun, openings, opened), b = sunReaches(p, toSun, openings, closed);
+    nOpen += a; nClosed += b;
+    if (a && !b) { gain.push(p); far = Math.max(far, Math.min(...doors.map(d => Math.hypot(x - d.x, y - d.y)))); }
+  }
+  const m2 = n => (n * C * C).toFixed(1);
+  out.textContent = '문을 모두 열면 직사광이 닿는 바닥 ' + m2(nOpen) + '㎡, 닫으면 ' + m2(nClosed) + '㎡' + (gain.length ? ' · 문을 열어야 닿는 곳 ' + m2(gain.length) + '㎡(문에서 최대 ' + far.toFixed(1) + 'm)' : ' · 문 열림이 빛에 영향 없음') + dayText + ' · 문 크기 0.9×2.1m';
+  ctx.save(); ctx.fillStyle = 'rgba(244,184,72,.28)'; ctx.strokeStyle = 'rgba(214,150,40,.5)'; ctx.lineWidth = 1;
+  for (const g of gain) { ctx.beginPath(); [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(([i, j], k) => { const q = xy({ x: g.x + i * C / 2, y: g.y + j * C / 2 }); k ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); }); ctx.closePath(); ctx.fill(); }
+  ctx.restore();
+}
+function structureParts(raw = false, walls = settings.walls) {
   const w = room.width / 2, d = room.depth / 2, h = ROOM_HEIGHT;
   const box = (x0,x1,y0,y1,z0,top,color='#9d9a8e') => ({x0,x1,y0,y1,z0,h:top,cx:0,cy:0,rot:0,color});
   const parts = [];
@@ -1947,10 +1987,10 @@ function structureParts(raw = false) {
     const open = !raw && polyOpen(), gaps = open ? settings.windows.map(fitWindow).filter(w => isEdgeWall(w.wall)).map(w => ({ edge: edgeIndex(w.wall), u0: w.offset - w.width / 2, u1: w.offset + w.width / 2, z0: w.sill, z1: w.sill + w.height })) : [];
     parts.push(...polyBoxes(currentPoly(), room.width, room.depth, h, { open, gaps }));
   }
-  parts.push(...wallBoxes(settings.walls, h));
+  parts.push(...wallBoxes(walls, h));
   if (settings.partition === 'open' || settings.partition === 'closed') {
     parts.push(box(-w,-.4,-.06,.06,0,h), box(.4,w,-.06,.06,0,h), box(-.4,.4,-.06,.06,2.05,h));
-    if (settings.partition === 'closed') parts.push(box(-.4,.4,-.045,.045,0,2.05,'#9d724e'));
+    if (settings.partition === 'closed') parts.push(box(-.4,.4,-.045,.045,0,DOOR_HEIGHT,'#9d724e'));
   }
   return parts;
 }
@@ -2017,10 +2057,11 @@ function syncWallUI() {
     $(id).disabled = !w; if (w && document.activeElement !== $(id)) $(id).value = w[key];
   }
   $('wallDoor').disabled = !w || w.len < .6; if (w && document.activeElement !== $('wallDoor')) $('wallDoor').value = w.doorState ?? 'none';
-  for (const [id, key] of [['wallDoorPos', 'doorPos'], ['wallDoorW', 'doorW']]) { $(id).disabled = !w?.doorState; if (document.activeElement !== $(id)) $(id).value = w?.doorState ? w[key] : ''; }
+  for (const [id, key] of [['wallDoorPos', 'doorPos']]) { $(id).disabled = !w?.doorState; if (document.activeElement !== $(id)) $(id).value = w?.doorState ? w[key] : ''; }
   $('deleteWall').disabled = !w; $('addWall').disabled = $('addDoorWall').disabled = walls.length >= MAX_WALLS;
 }
 const wallHalf = () => ({ x: room.width / 2, y: room.depth / 2 });
+function legacyPartition(door) { return { x: 0, y: 0, rot: 0, len: room.width, thick: .12, doorState: door }; }
 const addWallPiece = extra => {
   settings.walls = [...(settings.walls ?? []), sanitizeWall({ len: Math.min(2, room.width / 2), ...extra }, wallHalf())];
   selectedWall = settings.walls.length - 1; render(); $('wallPick').selectedIndex = selectedWall; syncWallUI();
@@ -2028,14 +2069,19 @@ const addWallPiece = extra => {
 $('addWall').onclick = () => addWallPiece();
 $('addDoorWall').onclick = () => addWallPiece({ len: Math.min(2.4, room.width / 2), doorState: 'open', doorW: .9 });
 $('wallPick').onchange = () => { selectedWall = $('wallPick').selectedIndex; render(); };
-for (const [id, key] of [['wallX', 'x'], ['wallY', 'y'], ['wallLen', 'len'], ['wallThick', 'thick'], ['wallRot', 'rot'], ['wallDoor', 'doorState'], ['wallDoorPos', 'doorPos'], ['wallDoorW', 'doorW']]) $(id).addEventListener(id === 'wallDoor' ? 'change' : 'input', () => {
+for (const [id, key] of [['wallX', 'x'], ['wallY', 'y'], ['wallLen', 'len'], ['wallThick', 'thick'], ['wallRot', 'rot'], ['wallDoor', 'doorState'], ['wallDoorPos', 'doorPos']]) $(id).addEventListener(id === 'wallDoor' ? 'change' : 'input', () => {
   const i = $('wallPick').selectedIndex, w = settings.walls?.[i];
   if (!w || $(id).value === '') return;
   settings.walls[i] = sanitizeWall({ ...w, [key]: $(id).value }, wallHalf()); render();
 });
 $('deleteWall').onclick = () => { settings.walls = settings.walls.filter((_, j) => j !== $('wallPick').selectedIndex); selectedWall = -1; render(); };
 $('roomShape').onchange = event => { settings.roomShape = event.target.value; if (settings.roomShape === 'free' && !settings.poly) settings.poly = defaultPoly(room.width, room.depth); settings.windows = settings.windows.map(fitWindow); wallOptKey = '\0'; selectWindow(Math.min(settings.selectedWindow, settings.windows.length - 1)); render(); };
-$('partition').onchange = event => { settings.partition = event.target.value; render(); };
+// 칸막이 추가: 방 가운데에 문 달린 벽 조각을 놓는다(끌어 옮기고 각도 칸으로 돌린다).
+if (settings.partition === 'open' || settings.partition === 'closed') { // 예전 저장의 칸막이는 벽 조각이 된다
+  if ((settings.walls?.length ?? 0) < MAX_WALLS) settings.walls = [...(settings.walls ?? []), sanitizeWall(legacyPartition(settings.partition), wallHalf())];
+  settings.partition = 'none'; render();
+}
+$('partition').onchange = event => { const door = event.target.value; event.target.value = 'none'; if (door !== 'none' && (settings.walls?.length ?? 0) < MAX_WALLS) { showTab('room'); addWallPiece(legacyPartition(door)); } };
 try { $('firstRun').hidden = localStorage.getItem('sunlight-intro-seen') === '1'; } catch { $('firstRun').hidden = false; }
 $('dismissIntro').onclick = () => {
   $('firstRun').hidden = true;
