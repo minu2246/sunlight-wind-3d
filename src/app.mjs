@@ -1324,7 +1324,11 @@ function renderSunCard(all, judgeAll, days, roomDay, minute, sun, floor, judgeme
   $('intervalText').replaceChildren(el('strong', `합계 ${hm(roomDay.total)}`), ...(roomDay.intervals.length ? roomDay.intervals.map(i => { const b = el('button', `${formatMinute(i.start)}–${formatMinute(i.end)}`, 'chip'); b.type = 'button'; b.dataset.minute = Math.min(1435, Math.ceil(i.start / 5) * 5); return b; }) : [el('span', '이 배치에서 예상 구간 없음')]), ...(roomDay.unknownMinutes ? [el('span', `높이 미상 건물 때문에 ${hm(roomDay.unknownMinutes)}은 판정 불가`, 'hint')] : []));
   $('ruleText').textContent = `창 유리면을 가로 ${SUN_RULE.cols} × 세로 ${SUN_RULE.rows}칸으로 나눠 칸 가운데에서 해 쪽으로 광선을 쏘고, 직사광이 닿는 칸이 ${Math.round(SUN_RULE.minRatio * 100)}% 이상이면 "직사광 가능"으로 셉니다. 하루는 1분 간격으로 계산하고, 방 전체 시간은 창문별 구간의 합집합이라 여러 창에 동시에 해가 들어도 같은 시간은 한 번만 더합니다. 막는 것은 주변 건물(높이는 대장·층수 추정·직접 수정 중 어느 것인지 표시), 지형, 창 위 차양·발코니이고, 구름과 실내 구조는 반영하지 않아요. 모델 추정값이며 실제 측정이 아닙니다.`;
   const top = d.blockers[0];
-  $('miniCard').replaceChildren(el('strong', `${w.name || "창문 " + (sel + 1)} · ${facing(w)}`), el('span', `하루 ${hm(d.total)} · 지금 ${r.status === 'night' ? '밤' : r.status === 'behind' ? '해가 뒤쪽' : `${Math.round(r.ratio * 100)}%`}`), el('span', top ? `주요 차폐: ${top.name}` : '가리는 것 없음'));
+  // 03 오른쪽 카드: 선택한 창문 · 예상 일조 시간 · 지금 직사광이 드는지
+  const lit = r.status !== 'night' && r.status !== 'behind' && r.ratio >= SUN_RULE.minRatio;
+  const state = r.status === 'night' ? '밤 · 직사광 없음' : r.status === 'behind' ? '해가 창 뒤쪽 · 직사광 없음' : lit ? '직사광 유입 중' : '지금은 직사광 없음';
+  $('miniCard').replaceChildren(el('span', '선택한 창문' + (w.name ? ' · ' + w.name : '')), el('strong', facing(w).replace('쪽', '향'), 'mc-big'), el('span', '예상 일조 시간'), el('strong', hm(d.total), 'mc-time'),
+    el('span', state, lit ? 'mc-state lit' : 'mc-state'), ...(top ? [el('small', '주요 차폐: ' + top.name)] : []));
 }
 function render(){
   room.rotation=Number(settings.rotation);
@@ -1750,10 +1754,10 @@ function replayRoom(from, to) {
 }
 $('undoRoom').onclick = () => replayRoom(roomHistory.undo, roomHistory.redo);
 $('redoRoom').onclick = () => replayRoom(roomHistory.redo, roomHistory.undo);
-document.querySelector('.room3d-wrap').after($('photoCompare'));
+document.querySelector('.room3d-stage').after($('photoCompare'));
 const photoLayout = document.createElement('div');
 photoLayout.className = 'photo-layout';
-const roomView = document.querySelector('.room3d-wrap');
+const roomView = document.querySelector('.room3d-stage');
 roomView.before(photoLayout);
 photoLayout.append(roomView, $('photoCompare'));
 $('photoCompare').addEventListener('toggle', () => { photoLayout.classList.toggle('paired', $('photoCompare').open); render(); });
