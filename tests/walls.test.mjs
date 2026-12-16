@@ -111,3 +111,15 @@ test('자유 윤곽: 윤곽 밖만 막고 안쪽은 비운다', () => {
   assert.equal(polyBlocks([{ x: -3, y: -2.5 }, { x: 3, y: -2.5 }, { x: 3, y: 2.5 }, { x: -3, y: 2.5 }], 6, 5, 2.8).length, 0);
   assert.equal(polyEdges(L, 2.8).length, 6);
 });
+
+import { polyBoxes } from '../src/walls.mjs';
+test('윤곽 변의 창 구멍과 바깥 열림', () => {
+  const sq = [{ x: -2, y: -2 }, { x: 2, y: -2 }, { x: 2, y: 2 }, { x: -2, y: 2 }];
+  const plain = polyEdges(sq, 2.8), gap = polyEdges(sq, 2.8, .1, [{ edge: 0, u0: -.5, u1: .5, z0: .9, z1: 2.1 }]);
+  assert.equal(plain.length, 4);
+  assert.equal(gap.length, 4 - 1 + 4); // 변 0 → 왼쪽·오른쪽·창 아래·창 위 4조각
+  const sill = gap.find(b => b.z0 === 0 && b.h === .9);
+  assert.ok(sill && sill.x0 === -.5 && sill.x1 === .5);
+  assert.equal(polyBoxes(sq, 4, 4, 2.8, { open: true }).length, 4); // 윤곽 밖 덩어리 없음
+  assert.ok(polyBoxes([{ x: -1, y: -1 }, { x: 1, y: -1 }, { x: 1, y: 0 }, { x: -1, y: 0 }], 4, 4, 2.8).length > 4); // 막힘이면 덩어리가 있다
+});

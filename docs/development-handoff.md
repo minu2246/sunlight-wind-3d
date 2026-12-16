@@ -259,3 +259,10 @@
 - 헤더 다듬기 (2026-12-16 13:55 KST): 헤더 높이·제목 크기 축소, '처음이라면' 배너 좌우 여백을 본문과 맞춤.
 - 하단 패널 다듬기 (2026-12-16 14:00 KST): 환기 추천·계절별 햇빛 패널의 라벨·캡션 간격 정리, 계절 버튼 4개를 한 묶음(segmented)으로.
 - 05 다듬기 (2026-12-16 14:03 KST): 기간·계절 버튼을 한 묶음(segmented) 스타일로 통일.
+
+## 17차 — 자유 윤곽 변에 창문 놓기 (2026-12-16 14:16 KST)
+- 창문의 wall이 'north|east|south|west' 외에 'p<i>'(자유 윤곽 i번 변)도 된다. geometry.mjs: wallFrame(room, wall) {mid, along, angle, len}, isEdgeWall, edgeIndex. windowPosition·windowBearing·lightReach(frame)·sunReaches(openings[].n)가 비스듬한 벽을 처리. app의 room.poly는 자유 윤곽일 때만 값이 있는 getter.
+- 평면도에서 윤곽 변 근처를 누르면 그 변에 창이 놓이고(사각형 벽과 겹친 변은 사각형 벽 우선), 창문 선택칸에 '윤곽 변 N · 방향' 목록이 생긴다. 꼭짓점을 늘리거나 지우면 변 번호가 바뀌어도 창이 같은 자리에 남도록 remapEdgeWindows가 옮긴다.
+- 윤곽 변에 창이 하나라도 있으면(polyOpen) 윤곽 밖을 막힌 덩어리가 아니라 바깥 공기로 본다: 변 벽에 창 구멍(polyEdges gaps), 평면·3D 바닥은 윤곽 안만, 창 없는 사각형 벽은 3D에서 안 그림. 방 나누기·넓이 계산은 예전처럼 막힌 덩어리 포함(structureParts(true)).
+- 일조·바람·미니맵·3D 유리·창틀·빛줄기는 같은 함수로 계산. 창 폭은 변 길이로 제한(cm 내림).
+- 한계: 3D에서 윤곽 변 창은 마우스로 집거나 새로 놓을 수 없다(평면도에서 한다). 윤곽 변 벽에는 빛 자국이 안 그려진다. 맞통풍 분류(wind.mjs OPPOSITE)는 사각형 벽 기준이라 윤곽 변은 '이웃한 벽'으로 센다. 테스트 112개.
