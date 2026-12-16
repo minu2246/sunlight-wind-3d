@@ -131,3 +131,9 @@ details.howto.guide>summary:hover{background:#ffe9c4}
 .photo-compare img { display:block; max-width:100%; max-height:28rem; object-fit:contain; }
 .photo-compare img[hidden] { display:none; }
 .room3d-wrap:fullscreen { background:#18313e; }
+
+.photo-layout { min-width:0; }
+.photo-layout.paired { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:.75rem; }
+.photo-layout .photo-compare { padding:.5rem; }
+body[data-analysis-mode="sun"] .wind-panel { display:none; }
+body[data-analysis-mode="wind"] .result { display:none; }

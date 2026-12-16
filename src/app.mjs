@@ -1,6 +1,8 @@
 import { recommendVentilation } from './vent-forecast.mjs';
 import { floorExposure, setupSunWorkspace } from './sun-workspace.mjs';
 let analysisState;
+const roomHistory = { undo: [], redo: [], before: null };
+let analysisMode = "both";
 import { WALLS, add, scale, direction, rotate, windowPosition, windowBearing, rectangle, firstBuildingHit, rad, floorPatch, projectAlong, exitPoint, lightReach, skyFactor, sunReaches, convexHull, rayHitsBox } from './geometry.mjs';
 import { FURNITURE, FURNITURE_LIMITS, sizeOf, MAX_FURNITURE, freeSpot, furnitureBox, furnitureParts, partPoint, partCorners, insideFurniture, keepInside, sanitizeFurniture } from './furniture.mjs';
 import { solarPosition, solsticeVerdict } from './solar.mjs';
@@ -64,6 +66,7 @@ function selectBuildings(result, label, pnu, importedHeights) {
   render();
 }
 async function loadPlace(place, importedHeights) {
+  roomHistory.undo.length = 0; roomHistory.redo.length = 0; roomHistory.before = null;
   const version = ++requestVersion;
   $('dataStatus').textContent = `${place.name} 주변 건물을 불러오는 중…`;
   try {
@@ -98,9 +101,9 @@ try { settings = { ...defaults, ...JSON.parse(localStorage.getItem('sunlight-dem
 const wallLength = wall => wall === 'north' || wall === 'south' ? room.width : room.depth;
 function fitWindow(w) {
   const n = (v, min, max, fallback) => { v = Number(v); return Number.isFinite(v) ? Math.max(min, Math.min(max, v)) : fallback; };
-  const fh = sanitizeFloorHeight(settings.floorHeight);
+  const fh = sanitizeFloorHeight(settings.ceilingHeight ?? settings.floorHeight);
   const width = n(w.width, .3, wallLength(w.wall), 1.8), sill = n(w.sill, 0, Math.min(2.5, fh - .3), .9), slack = (wallLength(w.wall) - width) / 2;
-  return { wall: w.wall, name: typeof w.name === 'string' ? w.name.trim().slice(0, 40) : '', fixed: w.fixed === true, width, sill, height: Math.round(Math.min(n(w.height, .3, fh, 1.2), fh - sill) * 100) / 100, offset: n(w.offset, -slack, slack, 0), awning: sanitizeAwning(w.awning) };
+  return { wall: w.wall, name: typeof w.name === 'string' ? w.name.trim().slice(0, 40) : '', fixed: w.fixed === true, reveal: n(w.reveal, 0, 1, 0), openingType: w.openingType === "casement" ? "casement" : "sliding", width, sill, height: Math.round(Math.min(n(w.height, .3, fh, 1.2), fh - sill) * 100) / 100, offset: n(w.offset, -slack, slack, 0), awning: sanitizeAwning(w.awning) };
 }
 const current = () => settings.windows[settings.selectedWindow] ?? settings.windows[0];
 function storeSelected() { Object.assign(current(), fitWindow({ ...current(), wall: settings.wall, width: settings.winWidth, height: settings.winHeight, sill: settings.winSill })); }
@@ -431,7 +434,7 @@ function drawMap(list, bearing, position, sun, target = 'map') {
     }
   }
   const wind = currentWind();
-  if (wind.top && !mini) { // 주풍: 바람이 불어오는 쪽에서 방을 향하는 파란 화살표
+  if (wind.top && !mini && analysisMode !== "sun") { // 주풍: 바람이 불어오는 쪽에서 방을 향하는 파란 화살표
     const from = direction(wind.top.k * 22.5), tail = xy(add(room.center, scale(from, extent * .62 / mapZoom + 6))), head = xy(add(room.center, scale(from, 9)));
     const ang = Math.atan2(head.y - tail.y, head.x - tail.x);
     ctx.strokeStyle = 'rgba(47,127,168,.85)'; ctx.fillStyle = 'rgba(47,127,168,.85)'; ctx.lineWidth = 5;
@@ -506,7 +509,7 @@ function litStrips(windows, list, sun, floor) {
   const strips = [];
   if (sun.altitude <= 0) return strips;
   windows.forEach((win, index) => { // 개구부 칸 판정(openingSun)에서 직사광이 닿는 칸을 세로로 이은 조각들. 3D·바닥 투영·가구 햇빛이 모두 이것을 쓴다.
-    const r = openingSun({ room, win, floor, floorHeight: ROOM_HEIGHT, sun, buildings: list, terrain }), cw = win.width / r.cols, rh = win.height / r.rows;
+    const r = openingSun({ room, win, floor, floorHeight: sanitizeFloorHeight(settings.floorHeight), sun, buildings: list, terrain }), cw = win.width / r.cols, rh = win.height / r.rows;
     for (const run of litRuns(r)) {
       const mid = -win.width / 2 + cw * (run.col + .5);
       strips.push({ win: { ...win, sill: win.sill + run.row0 * rh, height: (run.row1 - run.row0 + 1) * rh }, index, a: roomLocal(win, mid - cw / 2), b: roomLocal(win, mid + cw / 2) });
@@ -778,6 +781,14 @@ function drawRoom3d() {
     const [a, b] = winEnds(win); path(quad(win, a, b)); ctx.strokeStyle = i === settings.selectedWindow ? '#e4783d' : '#173d46'; ctx.lineWidth = 3; ctx.stroke();
   });
   // 주풍이 창으로 들어오고(바람 받는 창) 나가는(반대쪽 창) 방향. 창 정면과 80° 넘게 비껴가면 그리지 않는다.
+  if (inside) windows.forEach(win => {
+    if (!win.awning) return;
+    const a = roomLocal(win, -win.awning.width / 2), b = roomLocal(win, win.awning.width / 2), n = direction(WALLS[win.wall]);
+    const z = win.sill + win.height + win.awning.gap;
+    const pts = [a, b, add(b, scale(n, win.awning.depth)), add(a, scale(n, win.awning.depth))].map(p => ({ ...p, z }));
+    if (path(pts) === false) return;
+    ctx.fillStyle = "#7d8582"; ctx.fill();
+  });
   const wind = currentWind();
   setupFlow(windows, list, floor);
   if (wind.top && REDUCE_MOTION) {
@@ -815,6 +826,10 @@ function drawRoom3d() {
 const REDUCE_MOTION = matchMedia('(prefers-reduced-motion: reduce)').matches;
 let flow = null, flowKey = '', flowFrame = 0, flowLast = 0, flowVisible = true, flowNote = '';
 function setupFlow(windows, list, floor) {
+  windows = windows.filter(w => !w.fixed);
+  if (analysisMode === 'sun' || settings.partition === 'closed' || !windows.length) {
+    flowKey = ''; flow = null; flowNote = ''; startFlow(); return;
+  }
   const wind = currentWind();
   const key = JSON.stringify([windows, wind.top?.k, wind.top?.speed, floor, room.rotation, homeId, list.length]);
   if (key === flowKey) return startFlow();
@@ -822,7 +837,7 @@ function setupFlow(windows, list, floor) {
   if (!wind.top) return startFlow();
   const k = wind.top.k, from = direction(k * 22.5 - room.rotation), name = `${wind.label} 주풍 ${SECTOR_NAMES[k]}풍(${Math.round(wind.top.freq * 100)}%)`;
   const wins = windows.map(w => ({ ...w, center: roomLocal(w, 0) }));
-  const results = windows.map(w => windowWind({ room, win: w, floor, floorHeight: ROOM_HEIGHT, season: wind.season, buildings: list }));
+  const results = windows.map(w => windowWind({ room, win: w, floor, floorHeight: sanitizeFloorHeight(settings.floorHeight), season: wind.season, buildings: list }));
   const outside = results.map(r => windAtHeight(wind.top.speed, r.height));
   const speeds = results.map((r, i) => r.sectors[k].cos > 0 ? outside[i] * r.sectors[k].factor : 0);
   const setup = flowSetup(wins, from, speeds), half = { W: room.width / 2, D: room.depth / 2, H: ROOM_HEIGHT };
@@ -1003,15 +1018,16 @@ function drawRoom(list, sun, floor) {
   const tl = xy({ x: -room.width / 2, y: room.depth / 2 }), w = room.width * unit, h = room.depth * unit;
   ctx.fillStyle = '#f5f5ee'; ctx.fillRect(0, 0, width, height);
   ctx.fillStyle = '#e8e1d4'; ctx.fillRect(tl.x, tl.y, w, h);
-  const windows = settings.windows.map(fitWindow), strips = litStrips(windows, list, sun, floor);
+  const windows = settings.windows.map(fitWindow), strips = analysisMode === "wind" ? [] : litStrips(windows, list, sun, floor);
   const litWindows = new Set(strips.map(s => s.index)).size, dlRoom = daylight(sun);
-  for (const c of dlRoom > 0 ? skyLight(windows) : []) {
+  for (const c of dlRoom > 0 && analysisMode !== "wind" ? skyLight(windows) : []) {
     const p = xy({ x: c.x0, y: c.y1 }), q = xy({ x: c.x1, y: c.y0 }), x0 = Math.round(p.x), y0 = Math.round(p.y); // 정수 픽셀로 맞춰 칸 경계가 겹쳐 줄무늬가 생기지 않게
     ctx.fillStyle = skyFill(skyLevel(c.value), dlRoom); ctx.fillRect(x0, y0, Math.round(q.x) - x0, Math.round(q.y) - y0);
   }
-  const parts = settings.furniture.map(furnitureParts), toSun = toSunOf(sun), openings = sun.altitude > 0 ? openingsOf(strips) : [];
+  const structures = structureParts();
+  const parts = [...settings.furniture.map(furnitureParts), ...structures.map(box => [box])], toSun = toSunOf(sun), openings = sun.altitude > 0 ? openingsOf(strips) : [];
   const shadows = strips.length ? furnitureShadows(parts.flat(), toSun) : [];
-  const furnitureNow = parts.map((_, i) => furnitureLit(parts, i, toSun, openings));
+  const furnitureNow = settings.furniture.map((_, i) => furnitureLit(parts, i, toSun, openings));
   if (strips.length) {
     ctx.save(); ctx.beginPath(); ctx.rect(tl.x, tl.y, w, h); ctx.clip();
     for (const hull of shadows) { ctx.beginPath(); ctx.rect(0, 0, width, height); hull.forEach((p, j) => { const q = xy(p); j ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); }); ctx.closePath(); ctx.clip('evenodd'); } // 그림자 밖만 남긴다
@@ -1212,7 +1228,7 @@ function drawWind(windows, list, floor) {
   ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(cx, cy, 15, 0, Math.PI * 2); ctx.fill();
   ctx.fillStyle = '#385058'; ctx.font = '700 10px system-ui'; ctx.fillText(`무풍`, cx, cy - 5); ctx.fillText(`${Math.round(season.calm * 100)}%`, cx, cy + 6);
   const pct = f => `${Math.round(f * 100)}%`;
-  const results = windows.map(w => windowWind({ room, win: w, floor, floorHeight: ROOM_HEIGHT, season, buildings: list }));
+  const results = windows.map(w => windowWind({ room, win: w, floor, floorHeight: sanitizeFloorHeight(settings.floorHeight), season, buildings: list }));
   const vent = roomVentilation(results, windows, season);
   const ventText = vent.kind === 'opposite' ? `맞통풍 가능: 마주 보는 창으로 바람이 지나는 시간 ${pct(vent.opposite)}${vent.adjacent ? ` (이웃한 벽 창 ${pct(vent.adjacent)} 추가)` : ''}`
     : vent.kind === 'adjacent' ? `맞통풍 보통: 이웃한 벽 창으로 바람이 지나는 시간 ${pct(vent.share)}`
@@ -1308,10 +1324,10 @@ function render(){
   const sun=solarPosition(instant,site.latitude,site.longitude);
   drawSunDay();
   { const d = daylight(sun), badge = $('dayBadge'); badge.textContent = d >= 1 ? '낮' : d <= 0 ? '밤' : sun.altitude >= 0 ? '해 질 녘·해 뜰 녘' : '박명(어스름)'; badge.className = `day-badge ${d >= 1 ? '' : d <= 0 ? 'night' : 'twilight'}`; }
-  ROOM_HEIGHT = sanitizeFloorHeight(settings.floorHeight);
+  ROOM_HEIGHT = sanitizeFloorHeight(settings.ceilingHeight ?? settings.floorHeight);
   if (blockerId && !list.some(b => b.id === blockerId)) blockerId = null;
   const all = settings.windows.map(fitWindow), win = all[settings.selectedWindow] ?? all[0];
-  const ctxSun = { room, floor, floorHeight: ROOM_HEIGHT, buildings: list, terrain };
+  const ctxSun = { room, floor, floorHeight: sanitizeFloorHeight(settings.floorHeight), buildings: list, terrain };
   const judgeAll = all.map(w => openingSun({ ...ctxSun, win: w, sun })), judgement = judgeAll[settings.selectedWindow] ?? judgeAll[0];
   const days = daysFor(settings.date, all, ctxSun), roomDay = unionDays(days);
   // 동지 일조 기준: 선택한 연도의 12월 22일(동지 무렵) 하루를 같은 창문들·같은 개구부 판정으로 따로 계산한다.
@@ -1325,7 +1341,7 @@ function render(){
   renderSunCard(all, judgeAll, days, roomDay, minute, sun, floor, judgement);
   updateAnalysis({ all, ctxSun });
   renderScene();
-  realMap?.sync({ buildings: importedBuildings, site, homeId, room, wall, wind: currentWind().top, sun, gusts: currentGusts(), blockerId });
+  realMap?.sync({ buildings: importedBuildings, site, homeId, room, wall, wind: analysisMode !== "sun" ? currentWind().top : null, sun: analysisMode !== "wind" ? sun : null, gusts: analysisMode !== "sun" ? currentGusts() : [], blockerId });
   drawMap(list,bearing,position,sun);drawMap(list,bearing,position,sun,'miniMap');drawRoom(list,sun,floor);drawWind(all,list,floor);
   try{localStorage.setItem('sunlight-demo',JSON.stringify(settings));}catch{}
 }
@@ -1419,7 +1435,7 @@ async function restoreShare(code = new URLSearchParams(location.hash.slice(1)).g
   const s = state.settings;
   settings.roomWidth = s.roomWidth; settings.roomDepth = s.roomDepth; applyRoomSize(); // 창문 맞춤보다 먼저
   settings.furniture = s.furniture.map(f => keepInside(f, room.width, room.depth)); selectedFurniture = -1;
-  settings.floorHeight = s.floorHeight ?? 2.8;
+  settings.floorHeight = s.floorHeight ?? 2.8; settings.ceilingHeight = s.ceilingHeight; settings.roomShape = s.roomShape; settings.partition = s.partition;
   if (s.windows.length) { settings.windows = s.windows.map(fitWindow); settings.selectedWindow = s.selectedWindow ?? 0; initWindows(); }
   for (const id of ['rotation', 'floor', 'minute', 'date']) if (s[id] !== undefined) { $(id).value = s[id]; settings[id] = $(id).value || settings[id]; }
   $('placeQuery').value = state.place.name; searchResults = [state.place];
@@ -1440,7 +1456,7 @@ setupSunWorkspace({
   }),
   exposure: () => floorExposure(room.width, room.depth,
     furnitureDay(analysisState.all, analysisState.ctxSun.buildings, analysisState.ctxSun.floor),
-    settings.furniture.flatMap(furnitureParts))
+    [...settings.furniture.flatMap(furnitureParts), ...structureParts()])
 });
 $('compareA').value = settings.date.slice(0, 4) + '-06-21';
 $('compareB').value = settings.date.slice(0, 4) + '-12-22';
@@ -1450,6 +1466,14 @@ function updateAnalysis(next) {
   const selected = next.all[settings.selectedWindow] ?? next.all[0];
   if ($('windowLabel') && document.activeElement !== $('windowLabel')) $('windowLabel').value = selected.name || '';
   if ($('fixedWindow')) $('fixedWindow').checked = selected.fixed === true;
+  if ($('roomShape')) $('roomShape').value = settings.roomShape ?? 'rectangle';
+  if ($('partition')) $('partition').value = settings.partition ?? 'none';
+  if ($('windowReveal') && document.activeElement !== $('windowReveal')) $('windowReveal').value = selected.reveal ?? 0;
+  if ($('openingType')) $('openingType').value = selected.openingType ?? 'sliding';
+  if ($('ceilingHeight') && document.activeElement !== $('ceilingHeight')) $('ceilingHeight').value = ROOM_HEIGHT;
+  const boxes = settings.furniture.map(furnitureBox);
+  const overlaps = boxes.some((a,i) => boxes.slice(i + 1).some(b => Math.min(a.x1,b.x1)-Math.max(a.x0,b.x0) > .03 && Math.min(a.y1,b.y1)-Math.max(a.y0,b.y0) > .03));
+  $('overlapNote').textContent = overlaps ? '가구 배치가 겹칠 수 있어요.' : '';
   const key = JSON.stringify([next.all, settings.selectedWindow, homeId, room.center, room.width, room.depth,
     room.rotation, next.ctxSun.floor, next.ctxSun.floorHeight, site.latitude, site.longitude, stamp]);
   const exposureKey = JSON.stringify([key, settings.date, settings.furniture]);
@@ -1599,3 +1623,93 @@ $('windowPhoto').onchange = event => {
   preview.onload = () => { preview.hidden = false; status.textContent = '사진은 이 화면에서만 사용됩니다.'; };
   preview.src = photoUrl;
 };
+
+$('analysisMode').onchange = event => {
+  analysisMode = event.target.value;
+  $('room3dWind').style.visibility = analysisMode === 'sun' || !$('showRoomWind').checked ? 'hidden' : '';
+  document.body.dataset.analysisMode = analysisMode;
+  render();
+};
+$('showRoomWind').onchange = event => {
+  $('room3dWind').style.visibility = !event.target.checked || analysisMode === 'sun' ? 'hidden' : '';
+};
+$('ceilingHeight').onchange = event => {
+  settings.ceilingHeight = sanitizeFloorHeight(event.target.value);
+  event.target.value = settings.ceilingHeight;
+  settings.windows = settings.windows.map(fitWindow);
+  selectWindow(settings.selectedWindow);
+  render();
+};
+$('openingType').onchange = event => { current().openingType = event.target.value; render(); };
+$('alignFurniture').onclick = () => {
+  const item = settings.furniture[selectedFurniture];
+  if (!item) return;
+  const b = furnitureBox(item), w = room.width / 2, d = room.depth / 2;
+  const offsets = [{ x: -w - b.x0, y: 0 }, { x: w - b.x1, y: 0 }, { x: 0, y: -d - b.y0 }, { x: 0, y: d - b.y1 }];
+  const gap = offsets.sort((a,b) => Math.hypot(a.x,a.y)-Math.hypot(b.x,b.y))[0];
+  item.x += gap.x; item.y += gap.y;
+  render();
+};
+const captureRoom = () => JSON.stringify({ roomWidth: settings.roomWidth, roomDepth: settings.roomDepth,
+  floorHeight: settings.floorHeight, ceilingHeight: settings.ceilingHeight, roomShape: settings.roomShape, partition: settings.partition, windows: settings.windows,
+  furniture: settings.furniture, selectedWindow: settings.selectedWindow, anchor: roomAnchor });
+const syncHistory = () => { $('undoRoom').disabled = !roomHistory.undo.length; $('redoRoom').disabled = !roomHistory.redo.length; };
+function beginRoomEdit(event) {
+  if (event.target.closest('.room-tools,.window-tools,#room,#room3d,#deleteWindow')) roomHistory.before ??= captureRoom();
+}
+function finishRoomEdit() {
+  const before = roomHistory.before;
+  roomHistory.before = null;
+  if (!before || before === captureRoom()) return;
+  roomHistory.undo.push(before);
+  if (roomHistory.undo.length > 40) roomHistory.undo.shift();
+  roomHistory.redo.length = 0;
+  syncHistory();
+}
+document.addEventListener('pointerdown', beginRoomEdit, true);
+document.addEventListener('focusin', beginRoomEdit, true);
+document.addEventListener('click', event => { if (event.target.closest('button,canvas')) queueMicrotask(finishRoomEdit); });
+document.addEventListener('change', () => queueMicrotask(finishRoomEdit));
+document.addEventListener('focusout', finishRoomEdit);
+document.addEventListener('pointerup', event => { if (event.target.closest('#room,#room3d')) queueMicrotask(finishRoomEdit); });
+function replayRoom(from, to) {
+  const raw = from.pop();
+  if (!raw) return;
+  to.push(captureRoom());
+  const { anchor, ...snapshot } = JSON.parse(raw);
+  Object.assign(settings, { ...snapshot, ceilingHeight: snapshot.ceilingHeight, roomShape: snapshot.roomShape, partition: snapshot.partition });
+  roomAnchor = anchor;
+  applyRoomSize(); selectWindow(settings.selectedWindow); selectedFurniture = -1;
+  $('floorHeight').value = settings.floorHeight;
+  roomCam.pos = null; render(); syncHistory();
+}
+$('undoRoom').onclick = () => replayRoom(roomHistory.undo, roomHistory.redo);
+$('redoRoom').onclick = () => replayRoom(roomHistory.redo, roomHistory.undo);
+document.querySelector('.room3d-wrap').after($('photoCompare'));
+const photoLayout = document.createElement('div');
+photoLayout.className = 'photo-layout';
+const roomView = document.querySelector('.room3d-wrap');
+roomView.before(photoLayout);
+photoLayout.append(roomView, $('photoCompare'));
+$('photoCompare').addEventListener('toggle', () => { photoLayout.classList.toggle('paired', $('photoCompare').open); render(); });
+
+function structureParts() {
+  const w = room.width / 2, d = room.depth / 2, h = ROOM_HEIGHT;
+  const box = (x0,x1,y0,y1,z0,top,color='#9d9a8e') => ({x0,x1,y0,y1,z0,h:top,cx:0,cy:0,rot:0,color});
+  const parts = [];
+  if (settings.roomShape === 'l') parts.push(box(w * .35,w,d * .35,d,0,h));
+  if (settings.partition === 'open' || settings.partition === 'closed') {
+    parts.push(box(-w,-.4,-.06,.06,0,h), box(.4,w,-.06,.06,0,h), box(-.4,.4,-.06,.06,2.05,h));
+    if (settings.partition === 'closed') parts.push(box(-.4,.4,-.045,.045,0,2.05,'#9d724e'));
+  }
+  return parts;
+}
+$('roomShape').onchange = event => { settings.roomShape = event.target.value; render(); };
+$('partition').onchange = event => { settings.partition = event.target.value; render(); };
+try { $('firstRun').hidden = localStorage.getItem('sunlight-intro-seen') === '1'; } catch { $('firstRun').hidden = false; }
+$('dismissIntro').onclick = () => {
+  $('firstRun').hidden = true;
+  try { localStorage.setItem('sunlight-intro-seen', '1'); } catch {}
+};
+
+$('windowReveal').onchange = event => { current().reveal = Math.max(0, Math.min(1, Number(event.target.value) || 0)); render(); };
