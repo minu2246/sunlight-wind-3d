@@ -148,3 +148,21 @@ body[data-analysis-mode="wind"] .result { display:none; }
 .header-side{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.mode-switch{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:700;color:var(--ink)}.mode-switch select{margin:0;width:auto;padding:6px 10px;border-radius:999px;background:var(--sun-soft);border-color:#f1cf95}
 .notch-box{display:contents}.notch-box[hidden]{display:none}.notch-box label{display:flex;flex-direction:column;font-size:12px;gap:2px}.notch-box input{width:72px}
 .notch-box{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;flex-basis:100%}.notch-row{display:flex;gap:4px;align-items:center}.notch-row .check{display:flex;flex-direction:row;align-items:center;gap:4px;font-size:12px}.notch-row input[type=number]{width:62px}#notchWarn{flex-basis:100%;color:#a8401f;margin:0}#notchWarn:empty{display:none}
+
+/* 03 방 안 3D: 왼쪽 큰 3D, 오른쪽 미니맵 + 선택한 창문 카드 */
+.room3d-stage{display:grid;grid-template-columns:minmax(0,1fr) 220px;gap:12px;align-items:start}
+.room3d-stage .room-side{display:grid;gap:12px}
+.room3d-stage .room-overlay{position:relative;top:auto;right:auto;width:auto;background:#e8ede6;border-radius:16px;box-shadow:none}
+.room3d-stage .room-overlay>summary{position:absolute;z-index:2;top:6px;left:8px;padding:2px 8px;border-radius:10px;background:#ffffffcc}
+.room3d-stage .room-overlay:not([open])>summary{position:static;display:block;background:none}
+.room3d-stage .room-overlay #miniMap{height:200px;border-top:0}
+.room3d-stage .room-overlay .north{top:8px;right:12px;font-size:13px}
+.room3d-stage .mini-card{gap:4px;padding:18px 20px;border:0;border-radius:16px;background:#2f444d;color:#b9c9ce;font-size:13px}
+.room3d-stage .mini-card .mc-big{font-size:24px;line-height:1.2;color:#fff}
+.room3d-stage .mini-card .mc-time{font-size:28px;line-height:1.2;color:#f6d06a;margin-bottom:6px}
+.room3d-stage .mini-card .mc-state{font-size:15px;font-weight:700;color:#c9d3d6}.room3d-stage .mini-card .mc-state.lit{color:#8fd8c6}
+.room3d-stage .mini-card small{margin-top:4px;color:#93a8ae}
+.photo-layout{container-type:inline-size}
+/* 칸이 좁으면(2열 편집·사진 비교 중) 3D 아래로 미니맵과 카드를 나란히 */
+@container (max-width:520px){.room3d-stage{grid-template-columns:1fr}.room3d-stage .room-side{grid-template-columns:1fr 1fr}.room3d-stage .room-overlay #miniMap{height:170px}}
+@container (max-width:340px){.room3d-stage .room-side{grid-template-columns:1fr}}

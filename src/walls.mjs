@@ -58,3 +58,32 @@ export const notchBoxes = (notches, W, D, height) => sanitizeNotches(notches, W,
 // 방 좌표의 점들이 막힌 모서리(상자) 안이나 경계에 닿는지. 창문 양끝·중앙을 넣어 막힌 모서리에 걸린 창을 찾는다.
 export const touchesBox = (points, boxes, eps = .02) => points.some(p => boxes.some(b =>
   p.x >= b.x0 - eps && p.x <= b.x1 + eps && p.y >= b.y0 - eps && p.y <= b.y1 + eps));
+
+// 자유 윤곽 방: 꼭짓점(방 가운데 기준 m) 3~12개. 윤곽 밖(방 직사각형 안쪽의 빈 곳)은 격자로 나눠 가로로 이은 벽 상자로 막고,
+// 윤곽 선을 따라 얇은 벽을 세운다. 그래서 햇빛 가림·평면도·3D·히트맵이 벽 조각·막힌 모서리와 같은 길로 계산된다.
+export const MAX_POLY = 12;
+const polyArea = p => Math.abs(p.reduce((s, a, i) => { const b = p[(i + 1) % p.length]; return s + a.x * b.y - b.x * a.y; }, 0)) / 2;
+export const defaultPoly = (W, D) => [[-W / 2, -D / 2], [W / 2, -D / 2], [W / 2, 0], [0, 0], [0, D / 2], [-W / 2, D / 2]].map(([x, y]) => ({ x: r2(x), y: r2(y) }));
+export function sanitizePoly(pts, W, D) {
+  const list = (Array.isArray(pts) ? pts : []).slice(0, MAX_POLY)
+    .map(p => ({ x: Math.round(num(p?.x, -W / 2, W / 2, 0) * 20) / 20, y: Math.round(num(p?.y, -D / 2, D / 2, 0) * 20) / 20 }));
+  return list.length >= 3 && polyArea(list) >= 1 ? list : defaultPoly(W, D);
+}
+const inPoly = (x, y, p) => { let inside = false; for (let i = 0, j = p.length - 1; i < p.length; j = i++) if ((p[i].y > y) !== (p[j].y > y) && x < (p[j].x - p[i].x) * (y - p[i].y) / (p[j].y - p[i].y) + p[i].x) inside = !inside; return inside; };
+export function polyBlocks(poly, W, D, height, cell = .25) {
+  const nx = Math.ceil(W / cell), ny = Math.ceil(D / cell), dx = W / nx, dy = D / ny, out = [];
+  for (let j = 0; j < ny; j++) {
+    let start = -1;
+    for (let i = 0; i <= nx; i++) {
+      const outside = i < nx && !inPoly(-W / 2 + (i + .5) * dx, -D / 2 + (j + .5) * dy, poly);
+      if (outside && start < 0) start = i;
+      if (!outside && start >= 0) { out.push({ x0: -W / 2 + start * dx, x1: -W / 2 + i * dx, y0: -D / 2 + j * dy, y1: -D / 2 + (j + 1) * dy, z0: 0, h: height, cx: 0, cy: 0, rot: 0, color: '#b9b6aa' }); start = -1; }
+    }
+  }
+  return out;
+}
+export const polyEdges = (poly, height, thick = .1) => poly.map((p, i) => {
+  const q = poly[(i + 1) % poly.length], dx = q.x - p.x, dy = q.y - p.y, len = Math.hypot(dx, dy);
+  return { x0: -len / 2, x1: len / 2, y0: -thick / 2, y1: thick / 2, z0: 0, h: height, cx: (p.x + q.x) / 2, cy: (p.y + q.y) / 2, rot: Math.atan2(-dy, dx) * 180 / Math.PI, color: WALL_COLOR };
+});
+export const polyBoxes = (poly, W, D, height) => [...polyBlocks(poly, W, D, height), ...polyEdges(poly, height)];
