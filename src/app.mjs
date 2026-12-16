@@ -29,7 +29,7 @@ let roads = []; // 지도 타일에서 꺼낸 길 [{cls, width, points}] (지역
 let blockerId = null; // 결과에서 눌러 지도·3D에 빨갛게 강조 중인 가림 건물 id
 let roomAnchor = null; // 클릭한 외벽 안쪽에 붙인 방 중심. 없으면 건물 중심에 임시 배치
 let mapTransform = null; // 2D 위치도 화면 좌표 → 지역 좌표 변환용
-let mapZoom = 4; // 2D 위치도 배율. 1 = 불러온 건물 전체, 기본은 방 주변 확대
+let miniZoom = 1, mapZoom = 4; // 2D 위치도 배율. 1 = 불러온 건물 전체, 기본은 방 주변 확대
 let searchResults = [];
 let currentPlace = null; // 공유 링크에 담을 마지막으로 불러온 장소
 let requestVersion = 0;
@@ -44,7 +44,7 @@ const HEIGHT_NOTES = { levels: ' (층수 추정)', nearby: ' (주변 건물로 �
 const heightNote = b => b.height === null ? '높이 미상' : `${b.height.toFixed(1)}m${b.userEdited ? ' (직접 수정)' : b.estimated ? HEIGHT_NOTES[b.heightSource] ?? ' (추정)' : ''}`;
 // 사용자가 고친 건물 높이(건물 id → m). 대장에 층수가 잘못 적힌 주변 건물 등을 바로잡는다. 이 브라우저에 저장.
 let heightEdits = {}; try { heightEdits = JSON.parse(localStorage.getItem('sunlight-heights') || '{}') || {}; } catch {}
-let editMode = false, editId = null;
+let editMode = false, editId = null, typingHeight = false;
 // 저장 키: 원본 자료 id + 부분 번호(건물 id 가운데의 목록 순번은 검색마다 바뀌므로 뺀다).
 const editKey = b => `${b.sourceId ?? b.id}:${String(b.id).split(":").at(-1)}`;
 const sceneHeightOverrides = () => (importedBuildings ?? []).filter(b => b.userEdited).map(b => [editKey(b), b.height]);
@@ -254,13 +254,22 @@ $('heightForm').addEventListener('submit', event => {
     $('dataStatus').textContent = '건물 높이를 1~300m 사이로 입력하세요.';
     return;
   }
+  setBuildingHeight(id, selected, height);
+  $('dataStatus').textContent = `${selected.name} 높이를 ${height.toFixed(1)}m로 반영했습니다. 지도·창밖 화면·일조 판정이 갱신됩니다.`;
+  render();
+});
+// 높이 칸에 입력하는 동안 바로 건물이 자란다(1~300m일 때만). 칸을 비우는 것은 "높이 반영"으로 되돌린다.
+function setBuildingHeight(id, selected, height) {
   importedBuildings = importedBuildings.map(building =>
     building.id === id ? { ...building, original: building.original ?? { height: building.height, estimated: building.estimated, heightSource: building.heightSource }, height, estimated: false, userEdited: true } : building);
   heightEdits[editKey(selected)] = height; localStorage.setItem('sunlight-heights', JSON.stringify(heightEdits));
   const option = [...$('homeBuilding').options].find(item => item.value === id);
   if (option) option.textContent = `${selected.name} · ${height.toFixed(1)}m (직접 수정)`;
-  $('dataStatus').textContent = `${selected.name} 높이를 ${height.toFixed(1)}m로 반영했습니다. 지도·창밖 화면·일조 판정이 갱신됩니다.`;
-  render();
+}
+$('buildingHeight').addEventListener('input', () => {
+  const id = editTarget(), selected = importedBuildings?.find(building => building.id === id), height = Number($('buildingHeight').value);
+  if (!selected || $('buildingHeight').value === '' || !(height >= 1 && height <= 300) || height === selected.height) return;
+  setBuildingHeight(id, selected, height); typingHeight = true; render(); typingHeight = false;
 });
 
 const sceneView = { azimuth: -35, pitch: 58, zoom: 1, pan: { x: 0, y: 0 } };
@@ -278,7 +287,7 @@ function renderScene() {
   const scene = sceneBuildings();
   const camera = fitCamera(scene, width, height, sceneView);
   const selected = importedBuildings ? homeId : 'demo-home';
-  sceneHitAreas = drawNeighborhood(ctx, scene, room, windowPosition(room, settings.wall), windowBearing(room, settings.wall), camera, selected);
+  sceneHitAreas = drawNeighborhood(ctx, scene, room, windowPosition(room, settings.wall), windowBearing(room, settings.wall), camera, selected, editMode ? editId : null);
 }
 const sceneCanvas = $('neighborhood');
 sceneCanvas.addEventListener('pointerdown', event => {
@@ -383,7 +392,7 @@ function drawMap(list, bearing, position, sun, target = 'map') {
   const home = importedBuildings?.find(building => building.id === homeId);
   const all = home ? [...list, home] : list;
   const extent = Math.max(37.5, ...all.flatMap(building => building.footprint.map(point => Math.max(Math.abs(point.x - room.center.x), Math.abs(point.y - room.center.y)) + 10)));
-  const unit = Math.min(width, height) / (2 * extent) * (mini ? 1 : mapZoom);
+  const unit = Math.min(width, height) / (2 * extent) * (mini ? miniZoom : mapZoom);
   if (!mini) mapTransform = { unit, width, height, center: { ...room.center } };
   const xy = p => ({ x: width / 2 + (p.x - room.center.x) * unit, y: height / 2 - (p.y - room.center.y) * unit });
   ctx.fillStyle = '#eef0ea'; ctx.fillRect(0, 0, width, height);
@@ -1528,7 +1537,7 @@ function render(){
   $('heightTarget').textContent = editMode ? (editId ? `고칠 건물 높이 (m) · ${selectedBuilding?.name ?? ''}` : '고칠 건물을 지도에서 누르세요') : '선택한 건물 높이 (m)';
   $('buildingHeight').disabled = !selectedBuilding;
   $('saveHeight').disabled = !selectedBuilding;
-  $('buildingHeight').value = selectedBuilding?.height ?? '';
+  if (!typingHeight) $('buildingHeight').value = selectedBuilding?.height ?? ''; // 입력 중에는 칸 내용을 덮어쓰지 않는다
   const floor=Number(settings.floor), wall=settings.wall, bearing=windowBearing(room,wall), position=windowPosition(room,wall,current().offset), list=buildings();
   const minute=Number(settings.minute), instant=new Date(`${settings.date}T00:00:00+09:00`);instant.setTime(instant.getTime()+minute*60000);
   const sun=solarPosition(instant,site.latitude,site.longitude);
@@ -1551,7 +1560,7 @@ function render(){
   renderSunCard(all, judgeAll, days, roomDay, minute, sun, floor, judgement);
   updateAnalysis({ all, ctxSun });
   renderScene();
-  realMap?.sync({ buildings: importedBuildings, site, homeId, room, wall, wind: analysisMode !== "sun" ? currentWind().top : null, sun: analysisMode !== "wind" ? sun : null, gusts: analysisMode !== "sun" ? currentGusts() : [], blockerId });
+  realMap?.sync({ buildings: importedBuildings, site, homeId, editId: editMode ? editId : null, room, wall, wind: analysisMode !== "sun" ? currentWind().top : null, sun: analysisMode !== "wind" ? sun : null, gusts: analysisMode !== "sun" ? currentGusts() : [], blockerId });
   drawMap(list,bearing,position,sun);drawMap(list,bearing,position,sun,'miniMap');drawRoom(list,sun,floor);drawWind(all,list,floor);
   try{localStorage.setItem('sunlight-demo',JSON.stringify(settings));}catch{}
 }
@@ -1579,11 +1588,10 @@ for (const id of ['awningOn', 'awnWidth', 'awnDepth', 'awnGap', 'awnThick']) {
 }
 // 층고는 입력을 마쳤을 때(change) 반영한다: 타이핑 중간 값으로 창 높이가 줄어드는 것을 막는다.
 $('floorHeight').addEventListener('change', () => { settings.floorHeight = sanitizeFloorHeight($('floorHeight').value); $('floorHeight').value = settings.floorHeight; settings.windows = settings.windows.map(fitWindow); selectWindow(settings.selectedWindow); render(); });
-// 03 미니맵·결과: 좁은 화면에서는 접어 두고 눌러서 펼친다.
-// 끄고 켠 상태는 기억한다(처음엔 넓은 화면은 켜짐, 좁은 화면은 꺼짐).
-const miniPref = localStorage.getItem('sunlight-minimap');
-$('roomOverlay').open = miniPref ? miniPref === 'on' : !matchMedia('(max-width:700px)').matches;
-$('roomOverlay').addEventListener('toggle', () => { localStorage.setItem('sunlight-minimap', $('roomOverlay').open ? 'on' : 'off'); render(); });
+// 03 미니맵: 항상 보이고, +/− 버튼과 휠로 확대·축소(1~8배).
+const zoomMini = factor => { miniZoom = Math.max(1, Math.min(8, miniZoom * factor)); render(); };
+$('miniZoomIn').addEventListener('click', () => zoomMini(1.5)); $('miniZoomOut').addEventListener('click', () => zoomMini(1 / 1.5));
+$('miniMap').addEventListener('wheel', event => { event.preventDefault(); zoomMini(event.deltaY < 0 ? 1.2 : 1 / 1.2); }, { passive: false });
 window.addEventListener('resize',render);render();
 // 브이월드 3D 지도(표시 전용) 켜기·끄기. 켜면 MapLibre 지도 대신 iframe을 보이고, 장소가 바뀌면 그 위치로 다시 띄운다.
 let vworldOn = false, vworldAt = '';
@@ -1617,7 +1625,7 @@ async function initializeRealMap() {
     });
     $('neighborhood').closest('.neighborhood-panel').classList.add('real-map-ready');
     realMap.resize();
-    realMap.sync({ buildings: importedBuildings, site, homeId, room, wall: settings.wall, wind: currentWind().top, gusts: currentGusts() });
+    realMap.sync({ buildings: importedBuildings, site, homeId, editId: editMode ? editId : null, room, wall: settings.wall, wind: currentWind().top, gusts: currentGusts() });
   } catch (error) {
     element.hidden = true;
     status.textContent = `실제 지도 로딩 실패: ${error.message} · 기존 3D 모형을 표시합니다.`;
