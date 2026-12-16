@@ -540,7 +540,7 @@ function litStrips(windows, list, sun, floor) {
 let ROOM_HEIGHT = 2.8; // 층고. render()가 설정에서 맞춘다
 // 3D 방 카메라. inside: 방 안 눈높이(1.5m)에서 둘러보기 — 창문 구멍으로 실제 주변 건물이 보인다. 아니면 방 밖 위에서 내려다보는 인형집 단면.
 const roomCam = { inside: true, yaw: 200, pitch: 40, dist: 12, pos: null, look: 0, lookPitch: 5 };
-let lastRoom = null, room3dCamera = null;
+let lastRoom = null, room3dCamera = null, doorDayKey = '', doorDayResult = null; // doorDay* : 하루 문 열림 계산 캐시(첫 그리기 전에 선언돼 있어야 한다)
 function aimInside() {
   const w = fitWindow(current()), c = roomLocal(w, 0), n = outDir(w.wall);
   const back = Math.min(2.5, (isEdgeWall(w.wall) ? Math.min(room.width, room.depth) : w.wall === 'north' || w.wall === 'south' ? room.depth : room.width) - .4);
@@ -796,6 +796,13 @@ function drawRoom3d() {
         if (ends.length === 2) { const g = ctx.createLinearGradient(ends[0].x, ends[0].y, ends[1].x, ends[1].y); g.addColorStop(0, shade(b.color, kk)); g.addColorStop(1, shade(b.color, kk * .78)); ctx.fillStyle = g; }
         else ctx.fillStyle = shade(b.color, face.n.z < 0 ? kk * .6 : kk);
         ctx.fill();
+        if (face.side && i >= settings.furniture.length && strips.length) { // 벽 조각·윤곽 변 벽·칸막이 옆면: 창을 지난 햇빛 자국(해 쪽을 보는 면만)
+          const nl = Math.hypot(face.n.x, face.n.y) || 1, nn = { x: face.n.x / nl, y: face.n.y / nl, z: 0 }, dn = dot3(light, nn), cosI = -dn;
+          if (cosI > .02) {
+            const hits = strips.map(st => quad(st.win, st.a, st.b).map(P => { const t = ((face.c.x - P.x) * nn.x + (face.c.y - P.y) * nn.y) / dn; return t > 0 ? { x: P.x + light.x * t, y: P.y + light.y * t, z: P.z + light.z * t } : null; })).filter(q => q.every(Boolean));
+            if (hits.length) { ctx.save(); if (path(face.pts) !== false) { ctx.clip(); ctx.beginPath(); for (const q of hits) path(q, false); ctx.fillStyle = `rgba(255,196,80,${(.3 + .6 * cosI).toFixed(2)})`; ctx.fill(); } ctx.restore(); }
+          }
+        }
         if (face.top && b.main && furnitureNow[i] > 0) { ctx.fillStyle = `rgba(255,196,80,${(.3 + .55 * furnitureNow[i]).toFixed(2)})`; ctx.fill(); }
         if (i === selectedFurniture) { ctx.strokeStyle = '#e4783d'; ctx.lineWidth = 1.6; ctx.stroke(); }
         else if (face.top) { ctx.strokeStyle = 'rgba(255,250,240,.35)'; ctx.lineWidth = .9; ctx.stroke(); } // 윗면 모서리에 빛이 맺힌 느낌(각진 상자 느낌 줄이기)
@@ -1941,7 +1948,6 @@ $('photoCompare').addEventListener('toggle', () => { photoLayout.classList.toggl
 function polyOpen() { return settings.roomShape === 'free' && settings.windows.some(w => isEdgeWall(validWall(w.wall))); }
 // 문을 모두 열었을 때와 모두 닫았을 때 바닥(0.25m 격자)에 직사광이 닿는 면적을 비교한다. 열어야만 닿는 곳은 평면도에 연하게 칠하고, 문에서 가장 먼 거리를 글로 알려 준다.
 // 하루(10분 간격 샘플) 동안 문을 열어야만 닿는 바닥: 면적, 한 칸이 가장 오래 더 받는 시간, 문에서 가장 먼 거리. 구조·창·날짜가 같으면 다시 계산하지 않는다.
-let doorDayKey = '', doorDayResult = null;
 function doorDay(samples, opened, closed, doors) {
   const key = JSON.stringify([opened, closed, samples.length, samples[0]?.openings, samples.at(-1)?.openings, room.width, room.depth]);
   if (key === doorDayKey) return doorDayResult;
