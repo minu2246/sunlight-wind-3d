@@ -1480,6 +1480,7 @@ function updateAnalysis(next) {
   if (analysisState?.key !== key) $('seasonResults').replaceChildren();
   if (analysisState?.exposureKey !== exposureKey) {
     $('exposureCanvas').hidden = true;
+    $('exposureLegend').hidden = true;
     $('exposureMode').value = 'current';
     $('exposureHint').textContent = '위 평면도에 선택 시각의 직사광이 표시됩니다.';
     $('exposureCell').textContent = '';
@@ -1537,7 +1538,7 @@ function refreshSaved(index = 0) {
   $('compareRooms').disabled = savedRooms.length < 2;
   $('savedCompare').replaceChildren();
   if (savedRooms.length) savedSelect.selectedIndex = Math.min(index, savedRooms.length - 1);
-  for (const id of ['openRoom', 'renameRoom', 'deleteRoom']) $(id).disabled = !savedRooms.length;
+  for (const id of ['openRoom', 'renameRoom', 'copyRoom', 'deleteRoom']) $(id).disabled = !savedRooms.length;
 }
 function writeSaved(next, index, message) {
   try {
@@ -1564,6 +1565,10 @@ $('renameRoom').onclick = () => {
   const i = savedSelect.selectedIndex, name = $('savedName').value.trim();
   if (!name) { $('savedStatus').textContent = '새 이름을 입력하세요.'; return; }
   if (i >= 0) writeSaved(savedRooms.map((item, j) => j === i ? { ...item, name } : item), i, '이름을 바꿨습니다.');
+};
+$('copyRoom').onclick = () => {
+  const i = savedSelect.selectedIndex;
+  if (i >= 0) writeSaved([...savedRooms, { ...savedRooms[i], name: (savedRooms[i].name + ' 복사').slice(0, 40) }], savedRooms.length, '복제했습니다.');
 };
 $('deleteRoom').onclick = () => {
   const i = savedSelect.selectedIndex;
