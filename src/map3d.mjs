@@ -23,16 +23,16 @@ export function growFootprint(footprint, d) {
   return footprint.map(v => { const dx = v.x - c.x, dy = v.y - c.y, r = Math.hypot(dx, dy) || 1; return { x: v.x + dx / r * d, y: v.y + dy / r * d }; });
 }
 
-export function mapBuildingData(buildings, site, homeId) {
+export function mapBuildingData(buildings, site, homeId, editId = null) {
   return { type: 'FeatureCollection', features: buildings.map(building => ({
     type: 'Feature', id: building.id,
     properties: {
-      id: building.id, name: building.name, selected: building.id === homeId,
+      id: building.id, name: building.name, selected: building.id === homeId, editing: building.id === editId,
       heightUnknown: building.height === null,
       displayHeight: building.height ?? 14,
       facade: facadeColor(building.id),
       // 외벽 무늬(층별 창문): 내 건물 = 주황, 높이 미상 = 회색, 그 외 외벽색별. 낮은 건물(12m 미만)은 창이 드문 주택 무늬.
-      pattern: building.id === homeId ? 'facade-home' : building.height === null ? 'facade-unknown'
+      pattern: building.id === editId ? 'facade-edit' : building.id === homeId ? 'facade-home' : building.height === null ? 'facade-unknown'
         : `facade-${FACADES.indexOf(facadeColor(building.id))}${(building.height ?? 14) < 12 ? '-low' : ''}`
     },
     geometry: { type: 'Polygon', coordinates: [[...building.footprint, building.footprint[0]].map(point => toLongitudeLatitude(point, site))] }
@@ -144,7 +144,7 @@ export async function createRealMap({ container, onSelect, onStatus, onRoads }) 
       'fill-extrusion-opacity': .86
     } }, label);
   // 외벽 무늬는 낮·밤 두 벌을 만들어 두고 밤이 되면 같은 이름의 이미지를 밤 무늬로 바꾼다.
-  const patterns = [...FACADES.flatMap((color, i) => [[`facade-${i}`, color, false], [`facade-${i}-low`, color, true]]), ['facade-home', '#e4783d', false], ['facade-unknown', '#b8b6a7', false]];
+  const patterns = [...FACADES.flatMap((color, i) => [[`facade-${i}`, color, false], [`facade-${i}-low`, color, true]]), ['facade-home', '#e4783d', false], ['facade-edit', '#3a86d6', false], ['facade-unknown', '#b8b6a7', false]];
   const setPatterns = night => { for (const [name, color, low] of patterns) { const p = facadePattern(color, low, night); map.hasImage(name) ? map.updateImage(name, p.image) : map.addImage(name, p.image, { pixelRatio: p.pixelRatio }); } };
   setPatterns(false);
   let isNight = false, lastGusts = null;
@@ -157,7 +157,7 @@ export async function createRealMap({ container, onSelect, onStatus, onRoads }) 
     } }, label);
   // 옥상: 무늬가 지붕까지 덮지 않도록 꼭대기에 0.6m 난간 판을 얹는다.
   map.addLayer({ id: 'analysis-roofs-3d', source: 'analysis-buildings', type: 'fill-extrusion', minzoom: 13, paint: {
-    'fill-extrusion-color': ['case', ['get', 'selected'], '#d9774a', '#c9c7c0'],
+    'fill-extrusion-color': ['case', ['get', 'editing'], '#4a8fe0', ['get', 'selected'], '#d9774a', '#c9c7c0'],
     'fill-extrusion-base': ['get', 'displayHeight'], 'fill-extrusion-height': ['+', ['get', 'displayHeight'], .6], 'fill-extrusion-opacity': 1
   } }, label);
   // 결과에서 고른 "햇빛을 가리는 건물": 건물보다 0.5m 넓은 붉은 반투명 기둥과 붉은 테두리(같은 면이 겹쳐 깜빡이지 않게 살짝 키운다)
@@ -260,9 +260,9 @@ export async function createRealMap({ container, onSelect, onStatus, onRoads }) 
   };
   let lastSite = '', lastBlocker = '';
   let lastBuildings = null;
-  let lastHome = null;
+  let lastHome = null, lastEdit = null;
   return {
-    sync({ buildings, site, homeId, room, wall, wind: top, sun, gusts, blockerId }) {
+    sync({ buildings, site, homeId, editId = null, room, wall, wind: top, sun, gusts, blockerId }) {
       if (gusts !== lastGusts) {
         lastGusts = gusts;
         map.getSource('wind-gusts').setData({ type: 'FeatureCollection', features: (buildings && gusts || []).map(g => ({ type: 'Feature', properties: { type: g.type },
@@ -274,10 +274,10 @@ export async function createRealMap({ container, onSelect, onStatus, onRoads }) 
         map.flyTo({ center: [site.longitude, site.latitude], zoom: 16.5, pitch: 60, bearing: map.getBearing(), duration: lastSite ? 900 : 0 });
         lastSite = location;
       }
-      if (buildings !== lastBuildings || homeId !== lastHome) {
-        map.getSource('analysis-buildings').setData(mapBuildingData(buildings || [], site, homeId));
+      if (buildings !== lastBuildings || homeId !== lastHome || editId !== lastEdit) {
+        map.getSource('analysis-buildings').setData(mapBuildingData(buildings || [], site, homeId, editId));
         map.setLayoutProperty('osm-buildings-3d', 'visibility', buildings ? 'none' : 'visible');
-        lastBuildings = buildings; lastHome = homeId;
+        lastBuildings = buildings; lastHome = homeId; lastEdit = editId;
       }
       const blockerKey = (blockerId ?? "") + ":" + (lastBuildings === buildings ? 1 : 0);
       if (blockerKey !== lastBlocker) {

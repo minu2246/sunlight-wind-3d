@@ -57,7 +57,7 @@ function polygon(ctx, vertices, fill, stroke, lineWidth = 1) {
   ctx.strokeStyle = stroke; ctx.lineWidth = lineWidth; ctx.stroke();
 }
 
-export function drawNeighborhood(ctx, buildings, room, windowPosition, bearing, camera, homeId) {
+export function drawNeighborhood(ctx, buildings, room, windowPosition, bearing, camera, homeId, editId = null) {
   const { width, height } = camera;
   const sky = ctx.createLinearGradient(0, 0, 0, height);
   sky.addColorStop(0, '#d7e8e9'); sky.addColorStop(1, '#f6f7ef');
@@ -86,7 +86,7 @@ export function drawNeighborhood(ctx, buildings, room, windowPosition, bearing, 
     return meanDepth(a) - meanDepth(b);
   });
   for (const building of sorted) {
-    const selected = building.id === homeId;
+    const selected = building.id === homeId, editing = building.id === editId; // 높이 고치는 건물은 파랑
     const displayHeight = building.height ?? 14; // Visualization only; unknown height remains unknown to sun calculation.
     const base = building.footprint.map(p => projectPoint(p, 0, camera));
     const roof = building.footprint.map(p => projectPoint(p, displayHeight, camera));
@@ -96,12 +96,12 @@ export function drawNeighborhood(ctx, buildings, room, windowPosition, bearing, 
       faces.push({ vertices: [base[i], base[j], roof[j], roof[i]], depth: (base[i].depth + base[j].depth) / 2 });
     }
     faces.sort((a, b) => a.depth - b.depth);
-    const edge = selected ? '#e36d36' : '#789394';
+    const edge = editing ? '#2f6fc0' : selected ? '#e36d36' : '#789394';
     for (const face of faces) {
-      polygon(ctx, face.vertices, selected ? '#d89763' : building.height === null ? '#b9b8ad' : '#779398', edge, selected ? 2 : .75);
+      polygon(ctx, face.vertices, editing ? '#5f9be0' : selected ? '#d89763' : building.height === null ? '#b9b8ad' : '#779398', edge, selected || editing ? 2 : .75);
       hitAreas.push({ id: building.id, vertices: face.vertices });
     }
-    polygon(ctx, roof, selected ? '#ffd18a' : building.height === null ? '#d4d1c2' : '#c2d7d1', edge, selected ? 2.5 : 1);
+    polygon(ctx, roof, editing ? '#a9cdf5' : selected ? '#ffd18a' : building.height === null ? '#d4d1c2' : '#c2d7d1', edge, selected || editing ? 2.5 : 1);
     hitAreas.push({ id: building.id, vertices: roof });
   }
   const home = buildings.find(b => b.id === homeId);
