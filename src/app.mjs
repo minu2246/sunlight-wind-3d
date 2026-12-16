@@ -29,7 +29,7 @@ let roads = []; // 지도 타일에서 꺼낸 길 [{cls, width, points}] (지역
 let blockerId = null; // 결과에서 눌러 지도·3D에 빨갛게 강조 중인 가림 건물 id
 let roomAnchor = null; // 클릭한 외벽 안쪽에 붙인 방 중심. 없으면 건물 중심에 임시 배치
 let mapTransform = null; // 2D 위치도 화면 좌표 → 지역 좌표 변환용
-let mapZoom = 4; // 2D 위치도 배율. 1 = 불러온 건물 전체, 기본은 방 주변 확대
+let miniZoom = 1, mapZoom = 4; // 2D 위치도 배율. 1 = 불러온 건물 전체, 기본은 방 주변 확대
 let searchResults = [];
 let currentPlace = null; // 공유 링크에 담을 마지막으로 불러온 장소
 let requestVersion = 0;
@@ -392,7 +392,7 @@ function drawMap(list, bearing, position, sun, target = 'map') {
   const home = importedBuildings?.find(building => building.id === homeId);
   const all = home ? [...list, home] : list;
   const extent = Math.max(37.5, ...all.flatMap(building => building.footprint.map(point => Math.max(Math.abs(point.x - room.center.x), Math.abs(point.y - room.center.y)) + 10)));
-  const unit = Math.min(width, height) / (2 * extent) * (mini ? 1 : mapZoom);
+  const unit = Math.min(width, height) / (2 * extent) * (mini ? miniZoom : mapZoom);
   if (!mini) mapTransform = { unit, width, height, center: { ...room.center } };
   const xy = p => ({ x: width / 2 + (p.x - room.center.x) * unit, y: height / 2 - (p.y - room.center.y) * unit });
   ctx.fillStyle = '#eef0ea'; ctx.fillRect(0, 0, width, height);
@@ -1588,11 +1588,10 @@ for (const id of ['awningOn', 'awnWidth', 'awnDepth', 'awnGap', 'awnThick']) {
 }
 // 층고는 입력을 마쳤을 때(change) 반영한다: 타이핑 중간 값으로 창 높이가 줄어드는 것을 막는다.
 $('floorHeight').addEventListener('change', () => { settings.floorHeight = sanitizeFloorHeight($('floorHeight').value); $('floorHeight').value = settings.floorHeight; settings.windows = settings.windows.map(fitWindow); selectWindow(settings.selectedWindow); render(); });
-// 03 미니맵·결과: 좁은 화면에서는 접어 두고 눌러서 펼친다.
-// 끄고 켠 상태는 기억한다(처음엔 넓은 화면은 켜짐, 좁은 화면은 꺼짐).
-const miniPref = localStorage.getItem('sunlight-minimap');
-$('roomOverlay').open = miniPref ? miniPref === 'on' : !matchMedia('(max-width:700px)').matches;
-$('roomOverlay').addEventListener('toggle', () => { localStorage.setItem('sunlight-minimap', $('roomOverlay').open ? 'on' : 'off'); render(); });
+// 03 미니맵: 항상 보이고, +/− 버튼과 휠로 확대·축소(1~8배).
+const zoomMini = factor => { miniZoom = Math.max(1, Math.min(8, miniZoom * factor)); render(); };
+$('miniZoomIn').addEventListener('click', () => zoomMini(1.5)); $('miniZoomOut').addEventListener('click', () => zoomMini(1 / 1.5));
+$('miniMap').addEventListener('wheel', event => { event.preventDefault(); zoomMini(event.deltaY < 0 ? 1.2 : 1 / 1.2); }, { passive: false });
 window.addEventListener('resize',render);render();
 // 브이월드 3D 지도(표시 전용) 켜기·끄기. 켜면 MapLibre 지도 대신 iframe을 보이고, 장소가 바뀌면 그 위치로 다시 띄운다.
 let vworldOn = false, vworldAt = '';
