@@ -1386,7 +1386,10 @@ for (const id of ['awningOn', 'awnWidth', 'awnDepth', 'awnGap', 'awnThick']) {
 // 층고는 입력을 마쳤을 때(change) 반영한다: 타이핑 중간 값으로 창 높이가 줄어드는 것을 막는다.
 $('floorHeight').addEventListener('change', () => { settings.floorHeight = sanitizeFloorHeight($('floorHeight').value); $('floorHeight').value = settings.floorHeight; settings.windows = settings.windows.map(fitWindow); selectWindow(settings.selectedWindow); render(); });
 // 03 미니맵·결과: 좁은 화면에서는 접어 두고 눌러서 펼친다.
-if (matchMedia('(max-width:700px)').matches) $('roomOverlay').open = false;
+// 끄고 켠 상태는 기억한다(처음엔 넓은 화면은 켜짐, 좁은 화면은 꺼짐).
+const miniPref = localStorage.getItem('sunlight-minimap');
+$('roomOverlay').open = miniPref ? miniPref === 'on' : !matchMedia('(max-width:700px)').matches;
+$('roomOverlay').addEventListener('toggle', () => { localStorage.setItem('sunlight-minimap', $('roomOverlay').open ? 'on' : 'off'); render(); });
 window.addEventListener('resize',render);render();
 // 브이월드 3D 지도(표시 전용) 켜기·끄기. 켜면 MapLibre 지도 대신 iframe을 보이고, 장소가 바뀌면 그 위치로 다시 띄운다.
 let vworldOn = false, vworldAt = '';
