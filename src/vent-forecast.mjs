@@ -22,7 +22,8 @@ export async function ventilationForecast(lat, lon, fetcher = fetch) {
   })) };
 }
 
-export function recommendVentilation(hours, windows, { now, goal, rain = 25, gust = 12, pm25 = 35, pm10 = 80 }) {
+// connected(들이는 창, 내보내는 창): 두 창이 열린 문으로 이어진 방에 있는지. 없으면 모두 이어진 것으로 본다.
+export function recommendVentilation(hours, windows, { now, goal, rain = 25, gust = 12, pm25 = 35, pm10 = 80, connected }) {
   const angle = (a, b) => Math.cos((a - b) * Math.PI / 180);
   const candidates = [];
   let missing = 0;
@@ -34,7 +35,7 @@ export function recommendVentilation(hours, windows, { now, goal, rain = 25, gus
     const facing = windows.map(w => ({ ...w, factor: angle(dir, w.bearing) }));
     const inlet = facing.filter(w => w.factor > .17).sort((a,b) => b.factor * b.width - a.factor * a.width)[0];
     if (!inlet) continue;
-    const outlet = facing.filter(w => w !== inlet && w.factor < -.17 && (!w.zone || !inlet.zone || w.zone === inlet.zone)).sort((a,b) => a.factor - b.factor)[0];
+    const outlet = facing.filter(w => w !== inlet && w.factor < -.17 && (!w.zone || !inlet.zone || w.zone === inlet.zone) && (!connected || connected(inlet, w))).sort((a,b) => a.factor - b.factor)[0];
     const residual = Math.min(wind, 5) * inlet.factor + (outlet ? 3 : 0);
     const score = goal === 'air' ? -hour.pm25 + residual * .1 : goal === 'cool' ? -temp + residual * .2 : residual;
     candidates.push({ hour, inlet, outlet, score });
