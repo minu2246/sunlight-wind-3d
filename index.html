@@ -3,7 +3,7 @@
 <head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>햇빛과 바람 3D 미리보기</title><link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin><link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css"><link rel="stylesheet" href="./style.css" /><link rel="stylesheet" href="https://unpkg.com/maplibre-gl@6.22.0/dist/maplibre-gl.css" /></head>
 <body>
   <header><div><span class="brand"><svg class="brand-mark" viewBox="0 0 48 48" aria-hidden="true"><circle cx="20" cy="20" r="9" fill="#f5a53a"/><g stroke="#f5a53a" stroke-width="2.6" stroke-linecap="round"><path d="M20 4v4M20 32v4M4 20h4M32 20h4M8.7 8.7l2.8 2.8M28.5 28.5l2.8 2.8M8.7 31.3l2.8-2.8M28.5 11.5l2.8-2.8"/></g><g fill="none" stroke="#2f7fa8" stroke-width="2.6" stroke-linecap="round"><path d="M14 38h22a5 5 0 1 0-5-5"/><path d="M8 44h18"/></g></svg>햇빛과 바람</span><h1>창문에서 보이는 주변 건물을 확인하세요</h1><p>주소를 검색하고 내 창문을 놓으면, 하루 동안 드는 햇빛과 창으로 드는 바람을 보여 줍니다.</p>
-<details class="howto guide"><summary>사용법 보기</summary><ol><li><b>01</b>에서 주소나 장소를 검색하고 <b>내 건물</b>을 고릅니다.</li><li><b>02 지도</b>에서 내 건물 외벽을 누르면 그 자리에 창문이 놓이고 층수도 맞춰집니다.</li><li><b>03 방 안 3D</b>에서 방 크기·가구·창문을 정리합니다.</li><li>화면 아래 <b>날짜·시간</b>을 움직이며 <b>04 햇빛</b>과 <b>05 바람</b>을 봅니다.</li></ol></details></div><div class="header-side"><label class="mode-switch">보기 <select id="analysisMode" aria-label="분석 레이어"><option value="both">함께 보기</option><option value="sun">햇빛</option><option value="wind">바람</option></select></label><span class="badge">초기 실험 버전</span></div></header>
+<details class="howto guide"><summary>사용법 보기</summary><ol><li><b>01</b>에서 주소나 장소를 검색하고 <b>내 건물</b>을 고릅니다.</li><li><b>02 지역 3D 지도</b>에서 내 건물 외벽을 누르면 그 자리에 창문이 놓이고 층수도 맞춰집니다. 건물 위치 확인 지도는 방만 옮겨요.</li><li><b>03 방 안 3D</b>에서 방 크기·가구·창문을 정리합니다.</li><li>화면 아래 <b>날짜·시간</b>을 움직이며 <b>04 햇빛</b>과 <b>05 바람</b>을 봅니다.</li></ol></details></div><div class="header-side"><label class="mode-switch">보기 <select id="analysisMode" aria-label="분석 레이어"><option value="both">함께 보기</option><option value="sun">햇빛</option><option value="wind">바람</option></select></label><span class="badge">초기 실험 버전</span></div></header>
   <aside id="firstRun" class="panel" hidden><strong>처음이라면</strong><p>주소 검색 → 지도에서 내 건물과 외벽 선택 → 방에서 창문 배치 → 시간 막대로 햇빛 확인</p><button type="button" id="dismissIntro">안내 닫기</button></aside><main>
     <section class="panel controls" aria-label="집 위치 설정">
       <h2>01 · 위치 설정</h2>
@@ -26,7 +26,7 @@
         <label>층수 <output id="floorText">3층</output><input id="floor" type="range" min="1" max="20" value="3" /></label>
       </div>
       
-      <p class="hint">창문은 02 지도에서 외벽을 누르거나 03에서 정해요.</p>
+      <p class="hint">창문은 02 지역 3D 지도에서 외벽을 누르거나 03에서 정해요. 위치 확인 지도는 방만 옮겨요.</p>
       <div class="share-row"><button id="shareLink" type="button">공유 링크 복사</button><button id="reset" type="button">설정 초기화</button></div>
       <p id="shareStatus" class="hint" role="status"></p>
     </section>
