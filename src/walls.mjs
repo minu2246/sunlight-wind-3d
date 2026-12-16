@@ -25,3 +25,16 @@ export function notchBox(notch, W, D, height) {
   return { x0: east ? W / 2 - w : -W / 2, x1: east ? W / 2 : -W / 2 + w, y0: north ? D / 2 - d : -D / 2, y1: north ? D / 2 : -D / 2 + d,
     z0: 0, h: height, cx: 0, cy: 0, rot: 0, color: '#9d9a8e' };
 }
+
+// 꺾인 바깥 윤곽: 네 모서리를 각각 직사각형으로 막는다(모서리마다 하나, 최대 4개).
+// 1개=ㄱ자, 이웃한 2개=ㄷ자·T자, 마주 보는 2개=Z자, 4개=십자. 값이 없으면 예전 설정(notch 하나, 없으면 북동 하나)을 쓴다.
+export function sanitizeNotches(list, W, D) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  return list.map(n => sanitizeNotch(n, W, D)).filter(n => !seen.has(n.corner) && seen.add(n.corner));
+}
+export const notchBoxes = (notches, W, D, height) => sanitizeNotches(notches, W, D).map(n => notchBox(n, W, D, height));
+
+// 방 좌표의 점들이 막힌 모서리(상자) 안이나 경계에 닿는지. 창문 양끝·중앙을 넣어 막힌 모서리에 걸린 창을 찾는다.
+export const touchesBox = (points, boxes, eps = .02) => points.some(p => boxes.some(b =>
+  p.x >= b.x0 - eps && p.x <= b.x1 + eps && p.y >= b.y0 - eps && p.y <= b.y1 + eps));

@@ -64,8 +64,32 @@ test('ㄱ자 막힌 모서리: 기본값·범위·네 모서리 위치', () => {
 });
 
 test('공유 링크에 막힌 모서리가 ㄱ자일 때만 실린다', () => {
-  const st = (shape, notch) => ({ place: { name: '집', lat: 37.5, lon: 127 }, home: { x: 0, y: 0 }, anchor: { x: 0, y: 0 },
-    settings: { roomWidth: 6, roomDepth: 5, furniture: [], windows: [], roomShape: shape, notch } });
-  assert.deepEqual(decodeShare(encodeShare(st('l', { corner: 'sw', w: 2, d: 1 }))).settings.notch, { corner: 'sw', w: 2, d: 1 });
-  assert.equal(decodeShare(encodeShare(st('rectangle', { corner: 'sw', w: 2, d: 1 }))).settings.notch, undefined);
+  const st = (shape, notch, notches) => ({ place: { name: '집', lat: 37.5, lon: 127 }, home: { x: 0, y: 0 }, anchor: { x: 0, y: 0 },
+    settings: { roomWidth: 6, roomDepth: 5, furniture: [], windows: [], roomShape: shape, notch, notches } });
+  const one = { corner: 'sw', w: 2, d: 1 };
+  assert.deepEqual(decodeShare(encodeShare(st('l', one))).settings.notches, [one]); // 예전 형식(notch 하나)도 읽는다
+  assert.equal(decodeShare(encodeShare(st('rectangle', one))).settings.notches, undefined);
+});
+
+import { sanitizeNotches, notchBoxes, touchesBox } from '../src/walls.mjs';
+
+test('막힌 모서리는 모서리마다 하나, 최대 4개', () => {
+  assert.deepEqual(sanitizeNotches(undefined, 6, 5), []);
+  const list = sanitizeNotches([{ corner: 'ne' }, { corner: 'ne', w: 1 }, { corner: 'sw' }, { corner: 'nw' }, { corner: 'se' }, { corner: 'x' }], 6, 5);
+  assert.deepEqual(list.map(n => n.corner), ['ne', 'sw', 'nw', 'se']);
+});
+
+test('모서리 두 개를 막으면 ㄷ자·Z자 같은 바깥 윤곽의 상자가 나온다', () => {
+  const boxes = notchBoxes([{ corner: 'ne', w: 2, d: 2 }, { corner: 'sw', w: 1, d: 1 }], 6, 5, 2.8);
+  assert.equal(boxes.length, 2);
+  assert.deepEqual([boxes[0].x0, boxes[0].x1, boxes[0].y0, boxes[0].y1], [1, 3, .5, 2.5]);
+  assert.deepEqual([boxes[1].x0, boxes[1].x1, boxes[1].y0, boxes[1].y1], [-3, -2, -2.5, -1.5]);
+});
+
+test('막힌 모서리에 걸린 창문을 찾는다', () => {
+  const boxes = notchBoxes([{ corner: 'ne', w: 2, d: 2 }], 6, 5, 2.8);
+  assert.equal(touchesBox([{ x: 2, y: 2.5 }], boxes), true);   // 북쪽 벽, 막힌 구간
+  assert.equal(touchesBox([{ x: -1, y: 2.5 }], boxes), false); // 북쪽 벽, 열린 구간
+  assert.equal(touchesBox([{ x: 3, y: 1 }], boxes), true);     // 동쪽 벽, 막힌 구간
+  assert.equal(touchesBox([{ x: 3, y: -1 }], boxes), false);
 });
