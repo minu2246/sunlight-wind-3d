@@ -140,12 +140,12 @@
 <div id="winChips" class="chips"></div>
 <div class="win-ratio"><div><span>지금 햇빛이 닿는 창 면적</span><b id="winRatio"></b></div><div class="ratio-bar"><i id="winRatioFill"></i></div></div>
 <p id="resultText" class="win-reason"></p>
-<div class="win-blockers"><h4>햇빛을 가리는 것</h4><ul id="winBlockers"></ul><p id="blockerHint" class="hint"></p></div>
-<p id="solarText" class="hint"></p>
+<div class="win-blockers"><h4>햇빛을 가리는 것</h4><ul id="winBlockers"></ul></div>
+<details class="howto"><summary>계산 근거 보기</summary><p id="blockerHint"></p><p id="solarText"></p></details>
 </div>
 <div class="intervals room-sum"><h3>방 전체 · 창문 중 하나라도</h3><div id="intervalText" class="chips"></div><small>겹치는 시간은 한 번만 더해요 · 모델 추정이며 현장 측정값이 아닙니다</small></div>
 <details class="howto"><summary>판정 기준 보기</summary><p id="ruleText"></p></details>
-<div class="intervals solstice"><h3>동지 일조 기준 <strong id="solsticeStatus" class="solstice-badge"></strong></h3><p id="solsticeText"></p><small class="note">동지 9~15시 연속 2시간 또는 8~16시 합계 4시간 기준을 어림한 값이에요.</small><details class="howto"><summary>자세히 보기</summary><p>건축 분쟁 판례에서 쓰는 기준(동지일 9~15시 연속 2시간 또는 8~16시 합계 4시간 이상)을 이 모형으로 어림한 값입니다. 법적 판단이나 감정 결과가 아닙니다.</p></details></div></section>
+<div class="intervals solstice"><h3>동지 일조 기준 <strong id="solsticeStatus" class="solstice-badge"></strong></h3><p id="solsticeText"></p><details class="howto"><summary>자세히 보기</summary><p>건축 분쟁 판례에서 쓰는 기준(동지일 9~15시 연속 2시간 또는 8~16시 합계 4시간 이상)을 이 모형으로 어림한 값입니다. 법적 판단이나 감정 결과가 아닙니다.</p></details></div></section>
     <section class="panel wind-panel"><div class="section-heading"><div><h2>05 · 바람 · 창문별 바람과 맞통풍</h2></div><div class="wind-tabs"><div id="windPeriods" class="wind-seasons"><button type="button" data-period="all">하루 전체</button><button type="button" data-period="day">낮 6–18시</button><button type="button" data-period="night">밤 18–6시</button></div><div id="windSeasons" class="wind-seasons"><button type="button" data-season="spring">봄</button><button type="button" data-season="summer">여름</button><button type="button" data-season="autumn">가을</button><button type="button" data-season="winter">겨울</button></div></div></div><div class="wind-body"><canvas id="windRose" aria-label="계절 바람장미와 창문 방향"></canvas><div><p id="windSummary" class="wind-summary" role="status"></p><table id="windTable" class="wind-table"><thead><tr><th>창문</th><th>바람 받는 정도</th><th>창 높이 풍속</th><th>바람을 가리는 건물</th></tr></thead><tbody></tbody></table><p id="gustNote" class="gust-note" role="status"></p><details class="howto"><summary>자료 출처</summary><p id="windNote"></p></details></div></div><p class="caption">막대가 길수록 그 방향 바람이 잦고, 진할수록 세요. 주황 선은 창 방향이에요.</p><details class="howto"><summary>자세히 보기</summary><p>바람장미: 막대 길이는 그 방향에서 불어온 시간 비율, 색이 진할수록 평균 풍속이 셉니다. 주황 선은 창문이 향한 방향입니다. 고른 계절·시간대의 주풍은 02 지도에 파란 화살표로, 03 방 안 3D에는 창으로 들어와 반대쪽 창(없으면 같은 창 위쪽)으로 빠지는 움직이는 바람 줄기로 표시됩니다. 줄기의 양과 속도는 창 높이 풍속과 앞 건물 바람 그늘을 따르고, 방 안에서는 바깥 풍속의 약 40%로 느려집니다. 받는 정도는 방위별 (빈도 × 창 높이 풍속 × 창 정면과의 각도 × 앞 건물 바람 그늘)을 더한 간이 점수이고, 맞통풍은 바람을 받는 창과 반대쪽 창이 함께 있는 시간 비율입니다. 실내 기류나 환기량(m³/h)을 계산하지 않습니다.</p></details></section>
     <section class="panel analysis-panel">
       <h2>저장한 집과 방</h2>

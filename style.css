@@ -256,3 +256,10 @@ body{padding-bottom:76px}
 .panel .section-heading h2{font-size:19px;letter-spacing:-.01em}
 .panel .section-heading{margin-bottom:14px}
 .panel>.caption,.panel>.hint{font-size:12.5px;color:var(--muted)}
+.analysis-panel .analysis-controls{display:flex;flex-wrap:wrap;gap:10px 12px;align-items:flex-end;margin:0 0 12px}
+.analysis-panel .analysis-controls label{display:flex;flex-direction:column;gap:5px;margin:0;min-width:150px}
+.analysis-panel .analysis-controls button{margin:0}
+.analysis-panel h2{font-size:17px;margin:0 0 14px}
+.result .win-blockers+details.howto,.result .win-card details.howto{margin:10px 0 0}
+.result details.howto p{margin:8px 0 0}
+.result details.howto p:empty{display:none}
