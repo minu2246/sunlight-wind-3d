@@ -166,3 +166,122 @@ body[data-analysis-mode="wind"] .result { display:none; }
 /* 칸이 좁으면(2열 편집·사진 비교 중) 3D 아래로 미니맵과 카드를 나란히 */
 @container (max-width:520px){.room3d-stage{grid-template-columns:1fr}.room3d-stage .room-side{grid-template-columns:1fr 1fr}.room3d-stage .room-overlay #miniMap{height:170px}}
 @container (max-width:340px){.room3d-stage .room-side{grid-template-columns:1fr}}
+
+/* ── 03 방 안 3D 정리(2026-12-16): 도구는 탭 하나씩 보이고, 입력칸·버튼은 한 가지 모양(높이 36px, 모서리 10px)으로 맞춘다. 글꼴은 한글에 맞는 Pretendard. ── */
+:root{font-family:"Pretendard Variable",Pretendard,system-ui,-apple-system,"Segoe UI","Noto Sans KR",sans-serif;--ctl-h:36px;--ctl-r:10px;--line-strong:#d3ddda}
+.room-panel .room-head{align-items:flex-start;gap:14px 20px;flex-wrap:wrap;margin-bottom:16px}
+.room-panel .view-bar{display:flex;align-items:center;gap:12px 14px;flex-wrap:wrap;justify-content:flex-end}
+.room-panel .view-group{display:inline-flex;border:1px solid var(--line-strong);border-radius:var(--ctl-r);background:#fff;overflow:hidden}
+.room-panel .view-group button{margin:0;border:0;border-radius:0;height:32px;padding:0 12px;font-size:12.5px;font-weight:600;background:transparent;color:var(--ink);white-space:nowrap}
+.room-panel .view-group button+button{border-left:1px solid var(--line)}
+.room-panel .view-group button:hover:not(:disabled){background:var(--sun-soft)}
+.room-panel .view-group button:disabled{opacity:.4}
+.room-panel .switch{display:inline-flex;align-items:center;gap:8px;margin:0;font-size:12.5px;font-weight:600;color:var(--ink);cursor:pointer}
+.room-panel .switch input{appearance:none;-webkit-appearance:none;position:relative;width:34px;height:20px;margin:0;border-radius:999px;background:#cfd9d7;cursor:pointer;transition:background .15s}
+.room-panel .switch input::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px #0003;transition:transform .15s}
+.room-panel .switch input:checked{background:var(--wind)}
+.room-panel .switch input:checked::after{transform:translateX(14px)}
+.room-panel .switch input:focus-visible,.room-panel .inspector :focus-visible{outline:2px solid var(--sun-deep);outline-offset:2px}
+.room-panel .inspector.window-tools.room-tools{display:block;padding:0;margin:0 0 18px;background:none;border:0;border-radius:0}
+.room-panel .inspector .tabs{display:flex;gap:2px;border-bottom:1px solid var(--line);margin:0 0 18px}
+.room-panel .inspector .tabs button{position:relative;margin:0;height:40px;padding:0 18px;border:0;border-radius:10px 10px 0 0;background:transparent;font-size:14px;font-weight:650;color:var(--muted)}
+.room-panel .inspector .tabs button:hover{background:var(--sun-soft);color:var(--ink)}
+.room-panel .inspector .tabs button[aria-selected=true]{color:var(--ink)}
+.room-panel .inspector .tabs button[aria-selected=true]::after{content:"";position:absolute;left:12px;right:12px;bottom:-1px;height:2px;border-radius:2px;background:var(--sun-deep)}
+.room-panel .inspector .tab-panel{display:grid;gap:16px}
+.room-panel .inspector .tab-panel[hidden]{display:none}
+.room-panel .inspector .field-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(124px,1fr));gap:12px 14px;align-items:end}
+.room-panel .inspector label{display:flex;flex-direction:column;gap:5px;margin:0;font-size:12px;font-weight:600;color:var(--muted)}
+.room-panel .inspector input:not([type=checkbox]),.room-panel .inspector select{width:100%;height:var(--ctl-h);margin:0;padding:0 10px;border:1px solid var(--line-strong);border-radius:var(--ctl-r);background:#fff;font:inherit;font-size:13.5px;font-weight:500;color:var(--ink)}
+.room-panel .inspector input:disabled,.room-panel .inspector select:disabled{background:#f4f6f5;color:#9aaaa7}
+.room-panel .inspector input[type=checkbox]{width:16px;height:16px;margin:0;accent-color:var(--sun-deep)}
+.room-panel .inspector label.check{flex-direction:row;align-items:center;gap:8px;height:var(--ctl-h);color:var(--ink);font-size:13px}
+.room-panel .inspector button{margin:0;height:var(--ctl-h);padding:0 14px;border:1px solid var(--line-strong);border-radius:var(--ctl-r);background:#fff;font-size:13px;font-weight:600;color:var(--ink);white-space:nowrap}
+.room-panel .inspector button:hover:not(:disabled){background:var(--sun-soft);border-color:#efcb8e}
+.room-panel .inspector button:disabled{opacity:.45;cursor:default}
+.room-panel .inspector button.primary{background:var(--sun-deep);border-color:var(--sun-deep);color:#fff}
+.room-panel .inspector button.primary:hover:not(:disabled){background:#c4661f;border-color:#c4661f}
+.room-panel .inspector button.danger{color:#b4471c;border-color:#efd3c8}
+.room-panel .inspector button.danger:hover:not(:disabled){background:#fdf1ec;border-color:#e6b8a6}
+.room-panel .inspector .fold{border:1px solid var(--line);border-radius:12px;padding:0 14px;background:#fbfcfb}
+.room-panel .inspector .fold[open]{padding-bottom:14px}
+.room-panel .inspector .fold>summary{display:flex;align-items:center;justify-content:space-between;height:44px;list-style:none;cursor:pointer;font-size:13px;font-weight:650;color:var(--ink)}
+.room-panel .inspector .fold>summary::-webkit-details-marker{display:none}
+.room-panel .inspector .fold>summary::after{content:"▾";font-size:11px;color:var(--muted);transition:transform .15s}
+.room-panel .inspector .fold[open]>summary::after{transform:rotate(180deg)}
+.room-panel .inspector .fold>summary small{margin-left:10px;margin-right:auto;font-weight:500;font-size:12px;color:var(--muted)}
+.room-panel .inspector .panel-foot{display:flex;align-items:center;justify-content:space-between;gap:12px 18px;flex-wrap:wrap;padding-top:14px;border-top:1px solid var(--line)}
+.room-panel .inspector .direction-card.compact{display:grid;gap:2px;margin:0;padding:0;background:none;border-radius:0;box-shadow:none;color:var(--ink);min-width:0}
+.room-panel .inspector .direction-card.compact span{font-size:12px;font-weight:600;color:var(--muted)}
+.room-panel .inspector .direction-card.compact strong{margin:0;font-size:15px;color:var(--ink)}
+.room-panel .inspector .direction-card.compact p{margin:0;font-size:12px;color:var(--muted)}
+.room-panel .inspector .btn-row{display:flex;flex-wrap:wrap;gap:8px}
+.room-panel .inspector .furniture-add{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:end}
+.room-panel .inspector .furniture-size{display:grid;padding:0;border:0}
+.room-panel .inspector .furniture-size::before{display:none}
+.room-panel .inspector .wall-tools{display:block;margin:0}
+.room-panel .inspector .wall-top{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:end;margin-bottom:12px}
+.room-panel .inspector .wall-top label{min-width:112px}
+.room-panel .inspector .notch-box{display:grid;gap:8px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:#fbfcfb}
+.room-panel .inspector .notch-box[hidden]{display:none}
+.room-panel .inspector .notch-row{display:grid;grid-template-columns:72px minmax(0,1fr) minmax(0,1fr);gap:10px;align-items:center}
+.room-panel .inspector .tools-title{align-self:auto;min-width:0;margin:0;font-size:12px;font-weight:700;color:var(--ink)}
+.room-panel .inspector .hint{margin:0;font-size:12px;line-height:1.5}
+.room-panel .inspector .hint.warn{color:#a8401f}.room-panel .inspector .hint.warn:empty,.room-panel .inspector .hint:empty{display:none}
+.room-panel .inspector #overlapNote:empty{display:none}
+.room-panel .inspector .furniture-list{margin:0;padding-left:18px}
+@media(max-width:690px){.room-panel .inspector .tabs button{flex:1;padding:0 8px}.room-panel .inspector .field-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+.room-panel .inspector{margin-top:18px}
+.room-panel .inspector label{color:#566a71}
+.room-panel .view-bar{margin-left:auto}
+.room-panel .inspector .fold>summary::after{content:"";width:7px;height:7px;margin-right:3px;border:solid var(--muted);border-width:0 1.6px 1.6px 0;transform:rotate(45deg) translateY(-2px);transition:transform .15s}
+.room-panel .inspector .fold[open]>summary::after{transform:rotate(225deg) translateY(-2px)}
+.room-panel .inspector .wall-tools .empty-note{display:none}
+.room-panel .inspector .wall-tools:has(#wallPick:empty) .empty-note{display:block;margin-bottom:12px}
+.room-panel .inspector .wall-tools:has(#wallPick:empty) .field-grid,.room-panel .inspector .wall-tools:has(#wallPick:empty) .wall-top label,.room-panel .inspector .wall-tools:has(#wallPick:empty) #deleteWall{display:none}
+/* ── 전체 다듬기(2026-12-16): 01·02·04·05·헤더·시간 막대를 03과 같은 규격으로 ── */
+#firstRun{display:flex;align-items:center;gap:6px 16px;flex-wrap:wrap;max-width:1460px;margin:10px auto 0;padding:10px 18px;border-radius:12px;box-shadow:none;background:var(--sun-soft);border:1px solid #f1dcb4}
+#firstRun[hidden]{display:none}
+#firstRun p{margin:0;flex:1;min-width:260px;font-size:13px;color:#6b4a14}
+#firstRun strong{font-size:13px;color:var(--sun-deep)}
+#firstRun button{margin:0;height:30px;padding:0 12px;font-size:12px;border-radius:var(--ctl-r);background:#fff;border:1px solid #efcb8e;color:#7a5410}
+.timebar{padding:8px 16px;gap:14px;border-radius:14px}
+.timebar input[type=date]{height:32px;padding:0 8px;font-size:13px}
+.timebar .play-controls button,.timebar select{height:32px;margin:0;padding:0 12px;font-size:12.5px;border-radius:var(--ctl-r)}
+body{padding-bottom:76px}
+.panel:not(.room-panel) :is(input:not([type=checkbox]):not([type=range]):not([type=file]),select){height:var(--ctl-h);padding:0 10px;border:1px solid var(--line-strong);border-radius:var(--ctl-r);font:inherit;font-size:13.5px;color:var(--ink);background:#fff}
+.panel:not(.room-panel) :is(button){height:var(--ctl-h);padding:0 14px;border-radius:var(--ctl-r);font-size:13px;font-weight:600;white-space:nowrap}
+.panel:not(.room-panel) label{font-size:12px;font-weight:600;color:#566a71}
+.panel .section-heading h2{font-size:19px;letter-spacing:-.01em}
+.panel .section-heading{margin-bottom:14px}
+.panel>.caption,.panel>.hint{font-size:12.5px;color:var(--muted)}
+.analysis-panel .analysis-controls{display:flex;flex-wrap:wrap;gap:10px 12px;align-items:flex-end;margin:0 0 12px}
+.analysis-panel .analysis-controls label{display:flex;flex-direction:column;gap:5px;margin:0;min-width:150px}
+.analysis-panel .analysis-controls button{margin:0}
+.analysis-panel h2{font-size:17px;margin:0 0 14px}
+.result .win-blockers+details.howto,.result .win-card details.howto{margin:10px 0 0}
+.result details.howto p{margin:8px 0 0}
+.result details.howto p:empty{display:none}
+header{padding:24px 24px 18px}
+header h1{font-size:clamp(22px,2.2vw,30px);margin:8px 0 4px}
+#firstRun{max-width:calc(1460px - 48px);margin:0 24px 14px}
+@media(min-width:1508px){#firstRun{margin:0 auto 14px}}
+.panel .caption+details.howto,.panel p.caption{margin-top:4px}
+.controls .caption{margin:2px 0 8px}
+.analysis-panel>label{display:flex;flex-direction:column;gap:5px;max-width:260px;margin:16px 0 4px}
+.analysis-panel>label select{width:100%}
+.analysis-panel #seasonResults{margin:10px 0}
+.analysis-panel #exposureHint{margin:6px 0 10px}
+.analysis-panel #seasonDates{gap:0;display:inline-flex;border:1px solid var(--line-strong);border-radius:var(--ctl-r);overflow:hidden;background:#fff}
+.analysis-panel #seasonDates button{border:0;border-radius:0;background:transparent;height:34px;margin:0}
+.analysis-panel #seasonDates button+button{border-left:1px solid var(--line)}
+.analysis-panel #seasonDates button:hover{background:var(--sun-soft)}
+.panel:not(.room-panel) button:not(.primary):not([type=submit]):hover:not(:disabled){border-color:#efcb8e}
+.analysis-panel .caption{margin:6px 0 12px}
+.wind-panel .wind-tabs{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.wind-panel .wind-seasons{display:inline-flex;border:1px solid var(--line-strong);border-radius:var(--ctl-r);overflow:hidden;background:#fff}
+.wind-panel .wind-seasons button{height:32px;margin:0;border:0;border-radius:0;background:transparent;padding:0 12px;font-size:12.5px;font-weight:600;color:var(--ink)}
+.wind-panel .wind-seasons button+button{border-left:1px solid var(--line)}
+.wind-panel .wind-seasons button:hover{background:var(--wind-soft)}
+.wind-panel .wind-seasons button.active,.wind-panel .wind-seasons button[aria-pressed=true]{background:var(--wind);color:#fff}

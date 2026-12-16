@@ -1243,17 +1243,17 @@ roomCanvas.addEventListener('pointerdown', event => {
   }
   // 가구가 벽에 붙어 있어도 가구를 먼저 잡는다(안 그러면 벽 가까이 누를 때 창문이 생긴다).
   const p = roomPoint(event), fi = furnitureAt(p);
-  if (fi >= 0) { const f = settings.furniture[fi]; selectedFurniture = fi; dragFurniture = { index: fi, dx: p.x - f.x, dy: p.y - f.y }; roomCanvas.setPointerCapture(event.pointerId); render(); return; }
+  if (fi >= 0) { const f = settings.furniture[fi]; selectedFurniture = fi; showTab('furniture'); dragFurniture = { index: fi, dx: p.x - f.x, dy: p.y - f.y }; roomCanvas.setPointerCapture(event.pointerId); render(); return; }
   const hk = handleAt(p);
   if (hk) { dragWall = { index: selectedWall, mode: hk }; roomCanvas.setPointerCapture(event.pointerId); return; }
   const wi = wallAt(p);
-  if (wi >= 0) { const w = settings.walls[wi]; selectedWall = wi; $('wallPick').selectedIndex = wi; dragWall = { index: wi, mode: 'move', dx: p.x - w.x, dy: p.y - w.y }; roomCanvas.setPointerCapture(event.pointerId); render(); return; }
+  if (wi >= 0) { const w = settings.walls[wi]; selectedWall = wi; showTab('room'); $('wallPick').selectedIndex = wi; dragWall = { index: wi, mode: 'move', dx: p.x - w.x, dy: p.y - w.y }; roomCanvas.setPointerCapture(event.pointerId); render(); return; }
   if (selectedWall >= 0) { selectedWall = -1; render(); }
   const hit = roomHit(event);
   if (hit.distance > .8) { if (selectedFurniture >= 0) { selectedFurniture = -1; render(); } return; }
   let index = settings.windows.findIndex(w => w.wall === hit.wall && Math.abs(w.offset - hit.offset) <= w.width / 2 + .2);
   if (index < 0) { settings.windows.push(fitWindow({ wall: hit.wall, offset: hit.offset, width: 1.8, height: 1.2, sill: .9 })); index = settings.windows.length - 1; }
-  selectWindow(index); dragWindow = index; roomCanvas.setPointerCapture(event.pointerId); render();
+  selectWindow(index); showTab('window'); dragWindow = index; roomCanvas.setPointerCapture(event.pointerId); render();
 });
 roomCanvas.addEventListener('pointermove', event => {
   if (dragFurniture) { const p = roomPoint(event), f = settings.furniture[dragFurniture.index]; Object.assign(f, keepInside({ ...f, x: p.x - dragFurniture.dx, y: p.y - dragFurniture.dy }, room.width, room.depth)); render(); return; }
@@ -1902,6 +1902,21 @@ function structureParts() {
   return parts;
 }
 // 막힌 모서리 목록. 값이 없으면 예전 저장(모서리 하나)을 쓰고, 그것도 없으면 북동 모서리 하나.
+// 03 도구 탭: 창문·방 구조·가구 중 하나만 보인다. 평면도에서 가구·벽·창문을 누르면 그 탭으로 바뀐다.
+const TAB_IDS = { window: 'Window', room: 'Room', furniture: 'Furniture' };
+function showTab(name) {
+  for (const [key, suffix] of Object.entries(TAB_IDS)) {
+    const on = key === name, tab = $('tab' + suffix);
+    tab.setAttribute('aria-selected', String(on)); tab.tabIndex = on ? 0 : -1; $('panel' + suffix).hidden = !on;
+  }
+}
+for (const tab of document.querySelectorAll('.inspector [role=tab]')) {
+  tab.addEventListener('click', () => showTab(tab.dataset.tab));
+  tab.addEventListener('keydown', event => {
+    const keys = Object.keys(TAB_IDS), i = keys.indexOf(tab.dataset.tab), step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+    if (!step) return; event.preventDefault(); const next = keys[(i + step + keys.length) % keys.length]; showTab(next); $('tab' + TAB_IDS[next]).focus();
+  });
+}
 function currentPoly() { return settings.poly?.length >= 3 ? settings.poly : defaultPoly(room.width, room.depth); }
 function currentNotches() { return settings.notches ?? (settings.notch ? [settings.notch] : [{}]); }
 function notchRows() { return [...document.querySelectorAll('.notch-row')]; }
