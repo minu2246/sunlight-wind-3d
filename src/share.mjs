@@ -1,4 +1,5 @@
 import { sanitizeFurniture } from './furniture.mjs';
+import { sanitizeAwning, sanitizeFloorHeight } from './windowsun.mjs';
 
 // 화면 상태(장소·내 건물·방 위치·방 크기·창문·가구·층수·날짜·시간)를 URL 해시(#s=…)에 담고 되살린다.
 // 서버에는 아무것도 저장하지 않는다. 링크는 누구나 만들 수 있으므로 되살릴 때 모든 값을 검사한다.
@@ -12,7 +13,8 @@ export function encodeShare({ place, home, anchor, settings }) {
   const s = { roomWidth: +settings.roomWidth || undefined, roomDepth: +settings.roomDepth || undefined,
     furniture: (settings.furniture || []).map(f => ({ type: f.type, x: Math.round(f.x * 100) / 100, y: Math.round(f.y * 100) / 100, rot: f.rot, ...(f.w != null && { w: f.w }), ...(f.d != null && { d: f.d }), ...(f.h != null && { h: f.h }) })),
     rotation: +settings.rotation, floor: +settings.floor, minute: +settings.minute, date: settings.date, selectedWindow: settings.selectedWindow,
-    windows: settings.windows.map(w => ({ wall: w.wall, width: w.width, height: w.height, sill: w.sill, offset: Math.round(w.offset * 100) / 100 })) };
+    floorHeight: sanitizeFloorHeight(settings.floorHeight),
+    windows: settings.windows.map(w => ({ wall: w.wall, width: w.width, height: w.height, sill: w.sill, offset: Math.round(w.offset * 100) / 100, ...(w.awning && { awning: w.awning }) })) };
   const state = { v: 1, p: { n: place.name, lat: place.lat, lon: place.lon, pnu: place.pnu || undefined }, h: round(home), a: round(anchor), s };
   return b64url(new TextEncoder().encode(JSON.stringify(state)));
 }
@@ -24,12 +26,12 @@ export function decodeShare(text) {
   if (raw?.v !== 1 || lat === undefined || lon === undefined) return null;
   const s = raw.s || {}, walls = ['south', 'east', 'west', 'north'];
   const windows = Array.isArray(s.windows) ? s.windows.slice(0, 12).filter(w => walls.includes(w?.wall))
-    .map(w => ({ wall: w.wall, width: num(w.width, .3, 6) ?? 1.8, height: num(w.height, .3, 2.8) ?? 1.2, sill: num(w.sill, 0, 2.5) ?? .9, offset: num(w.offset, -10, 10) ?? 0 })) : [];
+    .map(w => ({ wall: w.wall, width: num(w.width, .3, 6) ?? 1.8, height: num(w.height, .3, 2.8) ?? 1.2, sill: num(w.sill, 0, 2.5) ?? .9, offset: num(w.offset, -10, 10) ?? 0, awning: sanitizeAwning(w.awning) })) : [];
   return {
     place: { name: String(p.n || `${lat},${lon}`).slice(0, 120), lat, lon, pnu: /^\d{19}$/.test(p.pnu) ? p.pnu : undefined },
     home: point(raw.h), anchor: point(raw.a),
     // 예전 링크에는 방 크기·가구가 없다: 그때는 기본 방(6×5m)·가구 없음으로 연다.
-    settings: { roomWidth: num(s.roomWidth, 2, 12) ?? 6, roomDepth: num(s.roomDepth, 2, 12) ?? 5, furniture: sanitizeFurniture(s.furniture),
+    settings: { floorHeight: s.floorHeight === undefined ? undefined : sanitizeFloorHeight(s.floorHeight), roomWidth: num(s.roomWidth, 2, 12) ?? 6, roomDepth: num(s.roomDepth, 2, 12) ?? 5, furniture: sanitizeFurniture(s.furniture),
       rotation: num(s.rotation, -180, 180), floor: num(s.floor, 1, 60), minute: num(s.minute, 0, 1435),
       date: /^\d{4}-\d{2}-\d{2}$/.test(s.date) ? s.date : undefined, windows, selectedWindow: num(s.selectedWindow, 0, 11) }
   };

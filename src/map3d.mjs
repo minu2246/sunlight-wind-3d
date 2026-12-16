@@ -17,6 +17,12 @@ export function facadeColor(id) {
   return FACADES[hash % FACADES.length];
 }
 
+// 윤곽을 중심에서 바깥으로 d(m)만큼 키운다(근사: 꼭짓점을 중심 방향으로 민다).
+export function growFootprint(footprint, d) {
+  const c = footprint.reduce((p, v) => ({ x: p.x + v.x / footprint.length, y: p.y + v.y / footprint.length }), { x: 0, y: 0 });
+  return footprint.map(v => { const dx = v.x - c.x, dy = v.y - c.y, r = Math.hypot(dx, dy) || 1; return { x: v.x + dx / r * d, y: v.y + dy / r * d }; });
+}
+
 export function mapBuildingData(buildings, site, homeId) {
   return { type: 'FeatureCollection', features: buildings.map(building => ({
     type: 'Feature', id: building.id,
@@ -154,6 +160,10 @@ export async function createRealMap({ container, onSelect, onStatus, onRoads }) 
     'fill-extrusion-color': ['case', ['get', 'selected'], '#d9774a', '#c9c7c0'],
     'fill-extrusion-base': ['get', 'displayHeight'], 'fill-extrusion-height': ['+', ['get', 'displayHeight'], .6], 'fill-extrusion-opacity': 1
   } }, label);
+  // 결과에서 고른 "햇빛을 가리는 건물": 건물보다 0.5m 넓은 붉은 반투명 기둥과 붉은 테두리(같은 면이 겹쳐 깜빡이지 않게 살짝 키운다)
+  map.addSource('blocker', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+  map.addLayer({ id: 'blocker-fill', source: 'blocker', type: 'fill-extrusion', paint: { 'fill-extrusion-color': '#e03a22', 'fill-extrusion-base': 0, 'fill-extrusion-height': ['+', ['get', 'displayHeight'], .8], 'fill-extrusion-opacity': .5 } }, label);
+  map.addLayer({ id: 'blocker-line', source: 'blocker', type: 'line', paint: { 'line-color': '#e03a22', 'line-width': 4 } }, label);
   map.addSource('window-direction', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
   // 땅 위 방향선(흰 테두리 + 주황). 건물 사이로는 가려질 수 있어, 아래 화살표 표식을 건물 위에 항상 띄운다.
   map.addLayer({ id: 'window-direction-casing', source: 'window-direction', type: 'line', layout: { 'line-cap': 'round' }, paint: { 'line-color': '#fff', 'line-width': 9, 'line-opacity': .9 } });
@@ -248,11 +258,11 @@ export async function createRealMap({ container, onSelect, onStatus, onRoads }) 
       map.on('sourcedata', event => { if (event.sourceId === 'building-shadows' && event.isSourceLoaded) map.setPaintProperty('building-shadows', 'raster-opacity', (nudge ^= 1) ? .361 : .36); });
     } else { map.getSource('building-shadows').updateImage(image); map.setLayoutProperty('building-shadows', 'visibility', 'visible'); }
   };
-  let lastSite = '';
+  let lastSite = '', lastBlocker = '';
   let lastBuildings = null;
   let lastHome = null;
   return {
-    sync({ buildings, site, homeId, room, wall, wind: top, sun, gusts }) {
+    sync({ buildings, site, homeId, room, wall, wind: top, sun, gusts, blockerId }) {
       if (gusts !== lastGusts) {
         lastGusts = gusts;
         map.getSource('wind-gusts').setData({ type: 'FeatureCollection', features: (buildings && gusts || []).map(g => ({ type: 'Feature', properties: { type: g.type },
@@ -268,6 +278,12 @@ export async function createRealMap({ container, onSelect, onStatus, onRoads }) 
         map.getSource('analysis-buildings').setData(mapBuildingData(buildings || [], site, homeId));
         map.setLayoutProperty('osm-buildings-3d', 'visibility', buildings ? 'none' : 'visible');
         lastBuildings = buildings; lastHome = homeId;
+      }
+      const blockerKey = (blockerId ?? "") + ":" + (lastBuildings === buildings ? 1 : 0);
+      if (blockerKey !== lastBlocker) {
+        lastBlocker = blockerKey;
+        const b = blockerId && buildings?.find(x => x.id === blockerId);
+        map.getSource('blocker').setData(b ? mapBuildingData([{ ...b, footprint: growFootprint(b.footprint, .5) }], site, null) : { type: 'FeatureCollection', features: [] });
       }
       const windKey = buildings && top ? `${location}:${top.k}:${top.speed}` : '';
       if (windKey !== lastWind) {
